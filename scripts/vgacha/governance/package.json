@@ -1,0 +1,21 @@
+{
+  "name": "vgacha-governance",
+  "private": true,
+  "type": "module",
+  "description": "Dependencies of the VGacha governance scripts (Squads v4 proposals for upgrades and exported transactions) and their tests.",
+  "dependencies": {
+    "@solana/web3.js": "1.99.0",
+    "@sqds/multisig": "2.1.4",
+    "bigint-buffer": "file:../../../vendor/bigint-buffer",
+    "bs58": "6.0.0"
+  },
+  "overrides": {
+    "bigint-buffer": "$bigint-buffer",
+    "@solana/web3.js": {
+      "jayson": "^5.0.0"
+    },
+    "rpc-websockets": {
+      "uuid": "^11.1.1"
+    }
+  }
+}

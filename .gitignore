@@ -1,0 +1,7 @@
+target/
+node_modules/
+dist/
+*.so
+*-keypair.json
+keys/
+.env*

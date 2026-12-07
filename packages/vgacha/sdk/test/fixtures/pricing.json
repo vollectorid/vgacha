@@ -1,0 +1,1002 @@
+[
+ {
+  "config": {
+   "activeCount": 18369,
+   "totalWeight": "14505143525870",
+   "premiumBps": 1168,
+   "protocolFeeBps": 368,
+   "pendingCollectibles": 28,
+   "minValue": "7378368"
+  },
+  "count": 9,
+  "unitPrice": "1460894085",
+  "quote": "1460900000",
+  "marginBps": "5000",
+  "maxUnitPrice": "2191350000",
+  "moments": {
+   "m1": 14.50514353700647,
+   "m2": 0.013744843314006895,
+   "m3": 0.00001771317708457513
+  },
+  "perMinute": 8,
+  "ahead": 10,
+  "momentsMarginBps": "50",
+  "expectedTotal": "13152680507",
+  "fee": "46602723"
+ },
+ {
+  "config": {
+   "activeCount": 13601,
+   "totalWeight": "3642792974565",
+   "premiumBps": 800,
+   "protocolFeeBps": 200,
+   "pendingCollectibles": 10,
+   "minValue": "24673600"
+  },
+  "count": 1,
+  "unitPrice": "4107040972",
+  "quote": "4107050000",
+  "marginBps": "1990",
+  "maxUnitPrice": "4924360000",
+  "moments": {
+   "m1": 3.642792974707076,
+   "m2": 0.0014634887864762032,
+   "m3": 6.408712745642811e-7
+  },
+  "perMinute": 0,
+  "ahead": 5,
+  "momentsMarginBps": "50",
+  "expectedTotal": "4108561299",
+  "fee": "74673472"
+ },
+ {
+  "config": {
+   "activeCount": 8961,
+   "totalWeight": "2158440272882",
+   "premiumBps": 960,
+   "protocolFeeBps": 160,
+   "pendingCollectibles": 0,
+   "minValue": "42608960"
+  },
+  "count": 1,
+  "unitPrice": "4616589174",
+  "quote": "4616590000",
+  "marginBps": "570",
+  "maxUnitPrice": "4879740000",
+  "moments": {
+   "m1": 2.1584402733381705,
+   "m2": 0.0009358281379782032,
+   "m3": 4.42261017350397e-7
+  },
+  "perMinute": 0,
+  "ahead": 5,
+  "momentsMarginBps": "50",
+  "expectedTotal": "4616590000",
+  "fee": "66425743"
+ },
+ {
+  "config": {
+   "activeCount": 6209,
+   "totalWeight": "1933902695647",
+   "premiumBps": 1008,
+   "protocolFeeBps": 208,
+   "pendingCollectibles": 18,
+   "minValue": "1606208"
+  },
+  "count": 9,
+  "unitPrice": "3601015921",
+  "quote": "3601020000",
+  "marginBps": "5000",
+  "maxUnitPrice": "5401530000",
+  "moments": {
+   "m1": 1.9339026961521104,
+   "m2": 0.0008432874043256824,
+   "m3": 5.000984593923136e-7
+  },
+  "perMinute": 8,
+  "ahead": 10,
+  "momentsMarginBps": "50",
+  "expectedTotal": "32455205321",
+  "fee": "66780609"
+ },
+ {
+  "config": {
+   "activeCount": 16673,
+   "totalWeight": "6294366267410",
+   "premiumBps": 1072,
+   "protocolFeeBps": 272,
+   "pendingCollectibles": 22,
+   "minValue": "39876672"
+  },
+  "count": 3,
+  "unitPrice": "3004885701",
+  "quote": "3004890000",
+  "marginBps": "1287",
+  "maxUnitPrice": "3391620000",
+  "moments": {
+   "m1": 6.294366268941394,
+   "m2": 0.004039607715282088,
+   "m3": 0.0000032406817851320893
+  },
+  "perMinute": 32,
+  "ahead": 28,
+  "momentsMarginBps": "50",
+  "expectedTotal": "9023389388",
+  "fee": "72049445"
+ },
+ {
+  "config": {
+   "activeCount": 12609,
+   "totalWeight": "3211688221641",
+   "premiumBps": 1008,
+   "protocolFeeBps": 108,
+   "pendingCollectibles": 8,
+   "minValue": "16972608"
+  },
+  "count": 9,
+  "unitPrice": "4364111156",
+  "quote": "4364120000",
+  "marginBps": "5000",
+  "maxUnitPrice": "6546180000",
+  "moments": {
+   "m1": 3.211688221728306,
+   "m2": 0.0011452865197100215,
+   "m3": 5.554357476430723e-7
+  },
+  "perMinute": 8,
+  "ahead": 10,
+  "momentsMarginBps": "50",
+  "expectedTotal": "39292040774",
+  "fee": "42400504"
+ },
+ {
+  "config": {
+   "activeCount": 9825,
+   "totalWeight": "6080918642472",
+   "premiumBps": 1024,
+   "protocolFeeBps": 124,
+   "pendingCollectibles": 24,
+   "minValue": "6709824"
+  },
+  "count": 5,
+  "unitPrice": "1801193312",
+  "quote": "1801200000",
+  "marginBps": "5000",
+  "maxUnitPrice": "2701800000",
+  "moments": {
+   "m1": 6.080918645153377,
+   "m2": 0.006398154877074379,
+   "m3": 0.000010030592160092486
+  },
+  "perMinute": 24,
+  "ahead": 23,
+  "momentsMarginBps": "63",
+  "expectedTotal": "9022715041",
+  "fee": "20034801"
+ },
+ {
+  "config": {
+   "activeCount": 15873,
+   "totalWeight": "44276660453958",
+   "premiumBps": 1072,
+   "protocolFeeBps": 372,
+   "pendingCollectibles": 2,
+   "minValue": "49495872"
+  },
+  "count": 3,
+  "unitPrice": "410262675",
+  "quote": "410270000",
+  "marginBps": "50",
+  "maxUnitPrice": "412330000",
+  "moments": {
+   "m1": 44.2766604576133,
+   "m2": 0.19761080186770263,
+   "m3": 0.0011024439459526197
+  },
+  "perMinute": 32,
+  "ahead": 28,
+  "momentsMarginBps": "50",
+  "expectedTotal": "1230949609",
+  "fee": "13336046"
+ },
+ {
+  "config": {
+   "activeCount": 14785,
+   "totalWeight": "4247178265986",
+   "premiumBps": 1184,
+   "protocolFeeBps": 184,
+   "pendingCollectibles": 24,
+   "minValue": "22134784"
+  },
+  "count": 5,
+  "unitPrice": "3957354023",
+  "quote": "3957360000",
+  "marginBps": "5000",
+  "maxUnitPrice": "5936040000",
+  "moments": {
+   "m1": 4.247178266037751,
+   "m2": 0.0020740946553909935,
+   "m3": 0.0000015091865401889017
+  },
+  "perMinute": 24,
+  "ahead": 23,
+  "momentsMarginBps": "50",
+  "expectedTotal": "19811188326",
+  "fee": "64052880"
+ },
+ {
+  "config": {
+   "activeCount": 9057,
+   "totalWeight": "7478516559570",
+   "premiumBps": 1056,
+   "protocolFeeBps": 256,
+   "pendingCollectibles": 6,
+   "minValue": "2069056"
+  },
+  "count": 7,
+  "unitPrice": "1369961317",
+  "quote": "1369970000",
+  "marginBps": "5000",
+  "maxUnitPrice": "2054960000",
+  "moments": {
+   "m1": 7.478516561586959,
+   "m2": 0.01049773180250433,
+   "m3": 0.00001709359759039615
+  },
+  "perMinute": 16,
+  "ahead": 17,
+  "momentsMarginBps": "50",
+  "expectedTotal": "9596470392",
+  "fee": "31003367"
+ },
+ {
+  "config": {
+   "activeCount": 18497,
+   "totalWeight": "7119327939418",
+   "premiumBps": 896,
+   "protocolFeeBps": 196,
+   "pendingCollectibles": 6,
+   "minValue": "39138496"
+  },
+  "count": 7,
+  "unitPrice": "2881855221",
+  "quote": "2881860000",
+  "marginBps": "640",
+  "maxUnitPrice": "3066300000",
+  "moments": {
+   "m1": 7.11932793969169,
+   "m2": 0.00493229683533408,
+   "m3": 0.000003963851734657434
+  },
+  "perMinute": 16,
+  "ahead": 17,
+  "momentsMarginBps": "50",
+  "expectedTotal": "20180878455",
+  "fee": "50923514"
+ },
+ {
+  "config": {
+   "activeCount": 18113,
+   "totalWeight": "8146759088491",
+   "premiumBps": 912,
+   "protocolFeeBps": 312,
+   "pendingCollectibles": 2,
+   "minValue": "14338112"
+  },
+  "count": 3,
+  "unitPrice": "2495474700",
+  "quote": "2495480000",
+  "marginBps": "830",
+  "maxUnitPrice": "2702610000",
+  "moments": {
+   "m1": 8.146759090665794,
+   "m2": 0.006595562889991848,
+   "m3": 0.000006674655736058235
+  },
+  "perMinute": 32,
+  "ahead": 28,
+  "momentsMarginBps": "50",
+  "expectedTotal": "7487432221",
+  "fee": "69368149"
+ },
+ {
+  "config": {
+   "activeCount": 11137,
+   "totalWeight": "5207293144968",
+   "premiumBps": 1136,
+   "protocolFeeBps": 236,
+   "pendingCollectibles": 16,
+   "minValue": "29731136"
+  },
+  "count": 7,
+  "unitPrice": "2432165051",
+  "quote": "2432170000",
+  "marginBps": "2084",
+  "maxUnitPrice": "2939040000",
+  "moments": {
+   "m1": 5.2072931454148526,
+   "m2": 0.0029217098215624866,
+   "m3": 0.0000019016041789696791
+  },
+  "perMinute": 16,
+  "ahead": 17,
+  "momentsMarginBps": "50",
+  "expectedTotal": "17031005638",
+  "fee": "50474054"
+ },
+ {
+  "config": {
+   "activeCount": 3201,
+   "totalWeight": "745889011516",
+   "premiumBps": 800,
+   "protocolFeeBps": 100,
+   "pendingCollectibles": 0,
+   "minValue": "32523200"
+  },
+  "count": 1,
+  "unitPrice": "4677760291",
+  "quote": "4677770000",
+  "marginBps": "2577",
+  "maxUnitPrice": "5883240000",
+  "moments": {
+   "m1": 0.7458890115664139,
+   "m2": 0.0002607077870550711,
+   "m3": 9.932539372898302e-8
+  },
+  "perMinute": 0,
+  "ahead": 5,
+  "momentsMarginBps": "50",
+  "expectedTotal": "4677770000",
+  "fee": "42915232"
+ },
+ {
+  "config": {
+   "activeCount": 5185,
+   "totalWeight": "3849508540818",
+   "premiumBps": 1184,
+   "protocolFeeBps": 184,
+   "pendingCollectibles": 24,
+   "minValue": "37925184"
+  },
+  "count": 5,
+  "unitPrice": "1531184549",
+  "quote": "1531190000",
+  "marginBps": "2839",
+  "maxUnitPrice": "1965900000",
+  "moments": {
+   "m1": 3.8495085410772156,
+   "m2": 0.0034295967616956064,
+   "m3": 0.000004552679749962819
+  },
+  "perMinute": 24,
+  "ahead": 23,
+  "momentsMarginBps": "55",
+  "expectedTotal": "7663608547",
+  "fee": "24783423"
+ },
+ {
+  "config": {
+   "activeCount": 7393,
+   "totalWeight": "2569344678793",
+   "premiumBps": 992,
+   "protocolFeeBps": 392,
+   "pendingCollectibles": 22,
+   "minValue": "18387392"
+  },
+  "count": 3,
+  "unitPrice": "3275617813",
+  "quote": "3275620000",
+  "marginBps": "5000",
+  "maxUnitPrice": "4913430000",
+  "moments": {
+   "m1": 2.5693446788356304,
+   "m2": 0.0012501210483058778,
+   "m3": 7.60311884335043e-7
+  },
+  "perMinute": 32,
+  "ahead": 28,
+  "momentsMarginBps": "50",
+  "expectedTotal": "9839119808",
+  "fee": "112793585"
+ },
+ {
+  "config": {
+   "activeCount": 1825,
+   "totalWeight": "483943442506",
+   "premiumBps": 1024,
+   "protocolFeeBps": 124,
+   "pendingCollectibles": 24,
+   "minValue": "12101824"
+  },
+  "count": 5,
+  "unitPrice": "4204024315",
+  "quote": "4204030000",
+  "marginBps": "5000",
+  "maxUnitPrice": "6306050000",
+  "moments": {
+   "m1": 0.48394344258154753,
+   "m2": 0.00020532712821276017,
+   "m3": 1.2980287890513729e-7
+  },
+  "perMinute": 24,
+  "ahead": 23,
+  "momentsMarginBps": "313",
+  "expectedTotal": "21201337948",
+  "fee": "46761662"
+ },
+ {
+  "config": {
+   "activeCount": 10401,
+   "totalWeight": "4156425788371",
+   "premiumBps": 800,
+   "protocolFeeBps": 100,
+   "pendingCollectibles": 0,
+   "minValue": "43390400"
+  },
+  "count": 1,
+  "unitPrice": "2727605538",
+  "quote": "2727610000",
+  "marginBps": "281",
+  "maxUnitPrice": "2804260000",
+  "moments": {
+   "m1": 4.156425788592839,
+   "m2": 0.002491473224124546,
+   "m3": 0.000001627866985977847
+  },
+  "perMinute": 0,
+  "ahead": 5,
+  "momentsMarginBps": "50",
+  "expectedTotal": "2727610001",
+  "fee": "25023904"
+ },
+ {
+  "config": {
+   "activeCount": 3329,
+   "totalWeight": "825202087690",
+   "premiumBps": 928,
+   "protocolFeeBps": 328,
+   "pendingCollectibles": 18,
+   "minValue": "25163328"
+  },
+  "count": 9,
+  "unitPrice": "4540854240",
+  "quote": "4540860000",
+  "marginBps": "5000",
+  "maxUnitPrice": "6811290000",
+  "moments": {
+   "m1": 0.8252020878082807,
+   "m2": 0.0003068301978325978,
+   "m3": 1.5515822063753033e-7
+  },
+  "perMinute": 8,
+  "ahead": 10,
+  "momentsMarginBps": "105",
+  "expectedTotal": "41003436599",
+  "fee": "132320557"
+ },
+ {
+  "config": {
+   "activeCount": 12129,
+   "totalWeight": "10292489236803",
+   "premiumBps": 928,
+   "protocolFeeBps": 328,
+   "pendingCollectibles": 18,
+   "minValue": "19432128"
+  },
+  "count": 9,
+  "unitPrice": "1326443203",
+  "quote": "1326450000",
+  "marginBps": "1805",
+  "maxUnitPrice": "1565880000",
+  "moments": {
+   "m1": 10.29248924211272,
+   "m2": 0.013101080237324522,
+   "m3": 0.000022679459469168534
+  },
+  "perMinute": 8,
+  "ahead": 10,
+  "momentsMarginBps": "50",
+  "expectedTotal": "11948891287",
+  "fee": "38652573"
+ },
+ {
+  "config": {
+   "activeCount": 4033,
+   "totalWeight": "22212549232441",
+   "premiumBps": 832,
+   "protocolFeeBps": 132,
+   "pendingCollectibles": 2,
+   "minValue": "22564032"
+  },
+  "count": 3,
+  "unitPrice": "199066804",
+  "quote": "199070000",
+  "marginBps": "161",
+  "maxUnitPrice": "202280000",
+  "moments": {
+   "m1": 22.212549234421054,
+   "m2": 0.18351004593041634,
+   "m3": 0.0018950963598315035
+  },
+  "perMinute": 32,
+  "ahead": 28,
+  "momentsMarginBps": "73",
+  "expectedTotal": "597432319",
+  "fee": "2396645"
+ },
+ {
+  "config": {
+   "activeCount": 65,
+   "totalWeight": "106837596204",
+   "premiumBps": 864,
+   "protocolFeeBps": 364,
+   "pendingCollectibles": 24,
+   "minValue": "49400064"
+  },
+  "count": 5,
+  "unitPrice": "683111587",
+  "quote": "683120000",
+  "marginBps": "5000",
+  "maxUnitPrice": "1024680000",
+  "moments": {
+   "m1": 0.10683759630135473,
+   "m2": 0.0002634062765411826,
+   "m3": 9.676413050806454e-7
+  },
+  "perMinute": 24,
+  "ahead": 23,
+  "momentsMarginBps": "5000",
+  "expectedTotal": "3968846473",
+  "fee": "22145762"
+ },
+ {
+  "config": {
+   "activeCount": 12897,
+   "totalWeight": "3543255592877",
+   "premiumBps": 896,
+   "protocolFeeBps": 196,
+   "pendingCollectibles": 6,
+   "minValue": "30872896"
+  },
+  "count": 7,
+  "unitPrice": "4037347017",
+  "quote": "4037350000",
+  "marginBps": "1825",
+  "maxUnitPrice": "4774170000",
+  "moments": {
+   "m1": 3.543255592971328,
+   "m2": 0.001752220543911039,
+   "m3": 0.0000010051550148088174
+  },
+  "perMinute": 16,
+  "ahead": 17,
+  "momentsMarginBps": "50",
+  "expectedTotal": "28277244971",
+  "fee": "71341508"
+ },
+ {
+  "config": {
+   "activeCount": 19169,
+   "totalWeight": "146508115968700",
+   "premiumBps": 1168,
+   "protocolFeeBps": 168,
+   "pendingCollectibles": 8,
+   "minValue": "21839168"
+  },
+  "count": 9,
+  "unitPrice": "148319280",
+  "quote": "148320000",
+  "marginBps": "56",
+  "maxUnitPrice": "149160000",
+  "moments": {
+   "m1": 146.5081159794596,
+   "m2": 1.5676602465956024,
+   "m3": 0.02281293251205959
+  },
+  "perMinute": 8,
+  "ahead": 10,
+  "momentsMarginBps": "50",
+  "expectedTotal": "1335214389",
+  "fee": "2198098"
+ },
+ {
+  "config": {
+   "activeCount": 14689,
+   "totalWeight": "130505448157406",
+   "premiumBps": 1088,
+   "protocolFeeBps": 388,
+   "pendingCollectibles": 18,
+   "minValue": "3554688"
+  },
+  "count": 9,
+  "unitPrice": "129167759",
+  "quote": "129170000",
+  "marginBps": "694",
+  "maxUnitPrice": "138140000",
+  "moments": {
+   "m1": 130.50544816045334,
+   "m2": 1.9711241336546612,
+   "m3": 0.04048910869896043
+  },
+  "perMinute": 8,
+  "ahead": 10,
+  "momentsMarginBps": "50",
+  "expectedTotal": "1163750635",
+  "fee": "4367121"
+ },
+ {
+  "config": {
+   "activeCount": 11201,
+   "totalWeight": "2613117346176",
+   "premiumBps": 800,
+   "protocolFeeBps": 200,
+   "pendingCollectibles": 10,
+   "minValue": "27451200"
+  },
+  "count": 1,
+  "unitPrice": "4715096326",
+  "quote": "4715100000",
+  "marginBps": "2628",
+  "maxUnitPrice": "5954230000",
+  "moments": {
+   "m1": 2.613117346191016,
+   "m2": 0.0007315470688293237,
+   "m3": 2.2322978147736214e-7
+  },
+  "perMinute": 0,
+  "ahead": 5,
+  "momentsMarginBps": "50",
+  "expectedTotal": "4715942591",
+  "fee": "85729024"
+ },
+ {
+  "config": {
+   "activeCount": 161,
+   "totalWeight": "100265288948",
+   "premiumBps": 960,
+   "protocolFeeBps": 360,
+   "pendingCollectibles": 20,
+   "minValue": "46740160"
+  },
+  "count": 1,
+  "unitPrice": "1817697847",
+  "quote": "1817700000",
+  "marginBps": "5000",
+  "maxUnitPrice": "2726550000",
+  "moments": {
+   "m1": 0.10026528900116907,
+   "m2": 0.00007493014791419594,
+   "m3": 6.103642210966769e-8
+  },
+  "perMinute": 0,
+  "ahead": 5,
+  "momentsMarginBps": "826",
+  "expectedTotal": "1868469983",
+  "fee": "57806645"
+ },
+ {
+  "config": {
+   "activeCount": 16481,
+   "totalWeight": "5257505666599",
+   "premiumBps": 880,
+   "protocolFeeBps": 380,
+   "pendingCollectibles": 10,
+   "minValue": "25756480"
+  },
+  "count": 1,
+  "unitPrice": "3529735805",
+  "quote": "3529740000",
+  "marginBps": "1236",
+  "maxUnitPrice": "3966020000",
+  "moments": {
+   "m1": 5.257505666896318,
+   "m2": 0.0030188980345491417,
+   "m3": 0.000001889485823367539
+  },
+  "perMinute": 0,
+  "ahead": 5,
+  "momentsMarginBps": "50",
+  "expectedTotal": "3531455065",
+  "fee": "119120746"
+ },
+ {
+  "config": {
+   "activeCount": 15873,
+   "totalWeight": "4596158991701",
+   "premiumBps": 1072,
+   "protocolFeeBps": 372,
+   "pendingCollectibles": 2,
+   "minValue": "44535872"
+  },
+  "count": 3,
+  "unitPrice": "3952226463",
+  "quote": "3952230000",
+  "marginBps": "454",
+  "maxUnitPrice": "4131670000",
+  "moments": {
+   "m1": 4.59615899250703,
+   "m2": 0.0015970272148480998,
+   "m3": 6.936487426575837e-7
+  },
+  "perMinute": 32,
+  "ahead": 28,
+  "momentsMarginBps": "50",
+  "expectedTotal": "11857138237",
+  "fee": "128471534"
+ },
+ {
+  "config": {
+   "activeCount": 1633,
+   "totalWeight": "4978330209756",
+   "premiumBps": 832,
+   "protocolFeeBps": 132,
+   "pendingCollectibles": 2,
+   "minValue": "19021632"
+  },
+  "count": 3,
+  "unitPrice": "359642916",
+  "quote": "359650000",
+  "marginBps": "990",
+  "maxUnitPrice": "395260000",
+  "moments": {
+   "m1": 4.978330224813741,
+   "m2": 0.025800619783465924,
+   "m3": 0.00016714238287494245
+  },
+  "perMinute": 32,
+  "ahead": 28,
+  "momentsMarginBps": "235",
+  "expectedTotal": "1080341195",
+  "fee": "4329885"
+ },
+ {
+  "config": {
+   "activeCount": 14337,
+   "totalWeight": "9339004466617",
+   "premiumBps": 1136,
+   "protocolFeeBps": 236,
+   "pendingCollectibles": 16,
+   "minValue": "26174336"
+  },
+  "count": 7,
+  "unitPrice": "1745800257",
+  "quote": "1745810000",
+  "marginBps": "1221",
+  "maxUnitPrice": "1958980000",
+  "moments": {
+   "m1": 9.339004466865964,
+   "m2": 0.00730002129584787,
+   "m3": 0.000006619202387826936
+  },
+  "perMinute": 16,
+  "ahead": 17,
+  "momentsMarginBps": "50",
+  "expectedTotal": "12223911910",
+  "fee": "36230114"
+ },
+ {
+  "config": {
+   "activeCount": 6017,
+   "totalWeight": "1728702073062",
+   "premiumBps": 816,
+   "protocolFeeBps": 116,
+   "pendingCollectibles": 16,
+   "minValue": "21646016"
+  },
+  "count": 7,
+  "unitPrice": "3805042234",
+  "quote": "3805050000",
+  "marginBps": "5000",
+  "maxUnitPrice": "5707580000",
+  "moments": {
+   "m1": 1.7287020733457088,
+   "m2": 0.0008443241580958251,
+   "m3": 4.783615535179183e-7
+  },
+  "perMinute": 16,
+  "ahead": 17,
+  "momentsMarginBps": "68",
+  "expectedTotal": "26694486685",
+  "fee": "40375493"
+ },
+ {
+  "config": {
+   "activeCount": 12641,
+   "totalWeight": "47732031815165",
+   "premiumBps": 1040,
+   "protocolFeeBps": 140,
+   "pendingCollectibles": 10,
+   "minValue": "5832640"
+  },
+  "count": 1,
+  "unitPrice": "296082891",
+  "quote": "296090000",
+  "marginBps": "557",
+  "maxUnitPrice": "312590000",
+  "moments": {
+   "m1": 47.73203182205939,
+   "m2": 0.3244224627285628,
+   "m3": 0.0024034683635424997
+  },
+  "perMinute": 0,
+  "ahead": 5,
+  "momentsMarginBps": "50",
+  "expectedTotal": "296277627",
+  "fee": "3707656"
+ },
+ {
+  "config": {
+   "activeCount": 10657,
+   "totalWeight": "2909180715856",
+   "premiumBps": 1056,
+   "protocolFeeBps": 256,
+   "pendingCollectibles": 6,
+   "minValue": "4230656"
+  },
+  "count": 7,
+  "unitPrice": "4143846524",
+  "quote": "4143850000",
+  "marginBps": "5000",
+  "maxUnitPrice": "6215780000",
+  "moments": {
+   "m1": 2.909180715958967,
+   "m2": 0.0013500671056378712,
+   "m3": 7.267716881536307e-7
+  },
+  "perMinute": 16,
+  "ahead": 17,
+  "momentsMarginBps": "50",
+  "expectedTotal": "29024119144",
+  "fee": "93778704"
+ },
+ {
+  "config": {
+   "activeCount": 15041,
+   "totalWeight": "4018074745727",
+   "premiumBps": 1040,
+   "protocolFeeBps": 140,
+   "pendingCollectibles": 10,
+   "minValue": "34335040"
+  },
+  "count": 1,
+  "unitPrice": "4185048576",
+  "quote": "4185050000",
+  "marginBps": "1209",
+  "maxUnitPrice": "4691030000",
+  "moments": {
+   "m1": 4.0180747465137,
+   "m2": 0.0013954126766267186,
+   "m3": 5.282187516198451e-7
+  },
+  "perMinute": 0,
+  "ahead": 5,
+  "momentsMarginBps": "50",
+  "expectedTotal": "4185885324",
+  "fee": "52406690"
+ },
+ {
+  "config": {
+   "activeCount": 5601,
+   "totalWeight": "1973888978802",
+   "premiumBps": 800,
+   "protocolFeeBps": 100,
+   "pendingCollectibles": 0,
+   "minValue": "28545600"
+  },
+  "count": 1,
+  "unitPrice": "3092924710",
+  "quote": "3092930000",
+  "marginBps": "964",
+  "maxUnitPrice": "3391090000",
+  "moments": {
+   "m1": 1.9738889793195449,
+   "m2": 0.0011825752713005826,
+   "m3": 7.722561262403827e-7
+  },
+  "perMinute": 0,
+  "ahead": 5,
+  "momentsMarginBps": "50",
+  "expectedTotal": "3092930000",
+  "fee": "28375456"
+ },
+ {
+  "config": {
+   "activeCount": 6337,
+   "totalWeight": "134811613481192",
+   "premiumBps": 1136,
+   "protocolFeeBps": 236,
+   "pendingCollectibles": 16,
+   "minValue": "38006336"
+  },
+  "count": 7,
+  "unitPrice": "53455605",
+  "quote": "53460000",
+  "marginBps": "50",
+  "maxUnitPrice": "53730000",
+  "moments": {
+   "m1": 134.81161348121242,
+   "m2": 4.301918367383891,
+   "m3": 0.1592410427234314
+  },
+  "perMinute": 16,
+  "ahead": 17,
+  "momentsMarginBps": "50",
+  "expectedTotal": "374782983",
+  "fee": "1109349"
+ },
+ {
+  "config": {
+   "activeCount": 15737,
+   "totalWeight": "172752322893945",
+   "premiumBps": 936,
+   "protocolFeeBps": 136,
+   "pendingCollectibles": 6,
+   "minValue": "32095736"
+  },
+  "count": 7,
+  "unitPrice": "100861198",
+  "quote": "100870000",
+  "marginBps": "50",
+  "maxUnitPrice": "101380000",
+  "moments": {
+   "m1": 172.7523228968697,
+   "m2": 2.4652967265770886,
+   "m3": 0.04081055411504936
+  },
+  "perMinute": 16,
+  "ahead": 17,
+  "momentsMarginBps": "50",
+  "expectedTotal": "706211210",
+  "fee": "1238901"
+ },
+ {
+  "config": {
+   "activeCount": 193,
+   "totalWeight": "6560120342360",
+   "premiumBps": 992,
+   "protocolFeeBps": 392,
+   "pendingCollectibles": 22,
+   "minValue": "20420192"
+  },
+  "count": 3,
+  "unitPrice": "33491945",
+  "quote": "33500000",
+  "marginBps": "846",
+  "maxUnitPrice": "36340000",
+  "moments": {
+   "m1": 6.560120564818903,
+   "m2": 0.2898742817225277,
+   "m3": 0.016010967019184464
+  },
+  "perMinute": 32,
+  "ahead": 28,
+  "momentsMarginBps": "1941",
+  "expectedTotal": "104362864",
+  "fee": "1153271"
+ },
+ {
+  "config": {
+   "activeCount": 19769,
+   "totalWeight": "4729380828566",
+   "premiumBps": 968,
+   "protocolFeeBps": 268,
+   "pendingCollectibles": 18,
+   "minValue": "21039768"
+  },
+  "count": 9,
+  "unitPrice": "4696692696",
+  "quote": "4696700000",
+  "marginBps": "4503",
+  "maxUnitPrice": "6811630000",
+  "moments": {
+   "m1": 4.729380829002541,
+   "m2": 0.002036556095216054,
+   "m3": 0.0000011926894439958892
+  },
+  "perMinute": 8,
+  "ahead": 10,
+  "momentsMarginBps": "50",
+  "expectedTotal": "42307979415",
+  "fee": "112025066"
+ }
+]

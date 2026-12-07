@@ -1,0 +1,24 @@
+version: 2
+# Updates are proposed, never merged on their own; each waits a week after
+# its release first (a hijacked release is usually caught within days).
+updates:
+  - package-ecosystem: npm
+    directory: /packages/vgacha/sdk
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+  - package-ecosystem: npm
+    directory: /scripts/vgacha/governance
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+  - package-ecosystem: cargo
+    directory: /programs/vgacha
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }

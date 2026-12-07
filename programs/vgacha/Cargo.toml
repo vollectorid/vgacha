@@ -1,0 +1,111 @@
+[package]
+name = "vgacha"
+version = "1.0.0"
+description = "VGacha: a pool of tokenized collectibles. Depositors list collectibles, paid from every pull; players pull at the pool's expected value plus the depositors' premium and a fee, drawn with an on-chain verified VRF."
+edition = "2021"
+license = "BUSL-1.1"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "vgacha"
+
+[features]
+# The IDL is published in the Program Metadata program (idl/, written at each
+# release); Anchor 1.x builds no IDL instructions into the program. `no-idl`
+# stays the default so the build, and its verifiable hash, stay as audited.
+default = ["no-idl"]
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+# Declared so the cfg names Anchor's macros test for are known to rustc.
+custom-heap = []
+custom-panic = []
+anchor-debug = []
+
+[dependencies]
+# Anchor 1.2 (Solana 4 crates): the 1.x fixes the program relies on include
+# rejecting duplicate mutable accounts unless allowed, guarding zero-copy
+# accounts against undersized data, and refusing all-zero discriminators.
+anchor-lang = { version = "1.2.2", default-features = false, features = ["solana-v4", "init-if-needed"] }
+anchor-spl = { version = "1.2.2", default-features = false, features = ["token", "token_2022", "associated_token", "solana-v4"] }
+bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
+# Curve25519 syscalls on-chain, curve25519-dalek in host tests, on the same
+# Solana 4 line as Anchor.
+solana-curve25519 = "4"
+# SHA-256 through the runtime's syscall (the VRF input and each draw's target).
+solana-sha256-hasher = "3.1"
+sha2 = { version = "0.10", default-features = false }
+# security.txt in the binary (an ELF section explorers show): who to tell
+# about a vulnerability, and where the source is.
+solana-security-txt = "1.1.3"
+# No mpl-core crate dependency. The TransferV1 CPI is built by hand, to keep
+# the build free of borsh/solana version conflicts.
+
+# Test-only: an independent RFC 9381 implementation to prove with, so the
+# on-chain verifier is checked against code it shares nothing with.
+# `cargo build-sbf` does not build dev-dependencies.
+[dev-dependencies]
+vrf-rfc9381 = { version = "0.0.7", features = ["edwards25519"] }
+# The VRF public key is the Ed25519 public key of the same secret key.
+ed25519-dalek = "2"
+hex = "0.4"
+serde_json = "1"
+base64 = "0.22"
+# Sequence fuzzer (tests/fuzz_sequences/): runs the compiled program and
+# mainnet's Core binary in-process, with a writable clock.
+# Without its "precompiles" feature, because the program calls no precompile and
+# that feature's crates carry known advisories (ed25519-dalek 1, rand 0.7).
+litesvm = "0.18"
+# The Solana types the fuzzer builds with, on LiteSVM 0.18's own versions.
+solana-account = "4.3"
+solana-clock = "3.2"
+solana-epoch-schedule = "3.3"
+solana-hash = "4.6"
+solana-instruction = "3.5"
+solana-keypair = "3.1"
+solana-loader-v3-interface = { version = "8", features = ["serde"] }
+solana-sdk-ids = "3.1"
+solana-signer = "3.0"
+solana-rent = "4.4"
+solana-slot-hashes = "3.2"
+solana-transaction = "4.1"
+# five8 1.0 still decodes with five8_core 0.1, whose DecodeError implements
+# std::error::Error only with its "std" feature, which solana-keypair (via
+# LiteSVM) needs: test builds only.
+five8_core = { version = "0.1", features = ["std"] }
+bincode = "1"
+# The fuzzer runs with mainnet's active feature set, not LiteSVM's all-on one.
+agave-feature-set = "4.3"
+
+# Standalone workspace: `cargo build-sbf` builds this crate directly, with no
+# Cargo workspace at the repository's root.
+[workspace]
+
+# The Solana toolchain solana-verify builds with: its Docker image
+# solanafoundation/solana-verifiable-build:<this version>, which must exist
+# (anyone, and OtterSec, rebuild the program in it to compare with the chain).
+# 4.3.0 is the latest published (4.3.1 and later have none yet). CI builds
+# and tests with this same version (SOLANA_VERSION, checked against this
+# line), so the binary tested is the one deployed: the binary solana-verify
+# builds here.
+[workspace.metadata.cli]
+solana = "4.3.0"
+
+# A program's rent is paid on its size (5,080 lamports a byte in 2026, about
+# 5.3 SOL per MB, held while it is deployed, and twice that during a deploy,
+# for the buffer): at 750 KB, about 3.8 SOL. Optimised for size with whole-program
+# LTO, every instruction still within its compute budget
+# (measured on a local validator mirroring mainnet).
+# Overflow checks on, as Anchor's own template sets them, so an arithmetic slip
+# fails the transaction instead of wrapping.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+overflow-checks = true
+
+# Anchor's macros test `target_os = "solana"`, which host builds do not know.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))', 'cfg(kani)'] }

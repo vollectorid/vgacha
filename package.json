@@ -1,0 +1,23 @@
+{
+  "name": "vgacha",
+  "private": true,
+  "type": "module",
+  "description": "VGacha's Solana program, its SDK, and the scripts that build, verify and test them.",
+  "license": "SEE LICENSE IN README.md",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "cd programs/vgacha && cargo build-sbf --arch v3",
+    "test:program": "cd programs/vgacha && cargo test --release",
+    "fuzz": "cd programs/vgacha && FUZZ_FIXTURES=\"$PWD/target/fixtures\" cargo test --release --test fuzz_sequences -- --include-ignored",
+    "idl": "bash scripts/vgacha/idl.sh",
+    "generate": "npm --prefix packages/vgacha/sdk run generate",
+    "check": "npm --prefix packages/vgacha/sdk run check",
+    "sdk": "cd packages/vgacha/sdk && npm ci --ignore-scripts && npm run build",
+    "verify": "bash scripts/vgacha/verify-build.sh",
+    "rescue": "node scripts/vgacha/rescue.mjs"
+  },
+  "dependencies": {
+    "@metaplex-foundation/mpl-core": "1.10.0",
+    "@metaplex-foundation/umi": "1.6.0"
+  }
+}

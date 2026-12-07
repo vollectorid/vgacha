@@ -1,0 +1,6 @@
+# The host toolchain for tests and the fuzzer: LiteSVM 0.18 (Agave 4.3) needs
+# Rust 1.97.1. The on-chain build is unaffected, since cargo build-sbf compiles with
+# the platform tools of the Solana release (v4.3.0 in CI, the verifiable build's).
+[toolchain]
+channel = "1.97.1"
+profile = "minimal"

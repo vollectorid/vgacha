@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in the program, the SDK or the scripts does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is not for vulnerabilities. Report anything that could put funds or collectibles at risk privately, as SECURITY.md describes (the Security tab's "Report a vulnerability").
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options: [program, SDK (@vollectorid/vgacha-sdk), scripts (build, verify, rescue, tests), docs]
+    validations:
+      required: true
+  - type: dropdown
+    id: cluster
+    attributes:
+      label: Cluster
+      options: [mainnet-beta, devnet, local validator, not applicable]
+    validations:
+      required: true
+  - type: input
+    id: signature
+    attributes:
+      label: Transaction signature
+      description: The failing or surprising transaction, if there is one.
+      placeholder: 5h3k...
+  - type: input
+    id: sdk-version
+    attributes:
+      label: SDK version
+      description: "The output of `npm ls @vollectorid/vgacha-sdk` if you use the SDK, or else the commit of this repository you run."
+      placeholder: 1.0.0
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The smallest code or commands that show it. Never paste a private key or an RPC URL with an API key.
+      render: shell
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Node.js version, OS, browser or runtime.

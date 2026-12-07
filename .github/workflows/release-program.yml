@@ -1,0 +1,53 @@
+name: Release program
+
+# On a tag v<version>, rebuilds the program from that tag in solana-verify's
+# pinned image (the build anyone, and OtterSec, gets from this commit) and
+# attaches it to the tag's GitHub Release with the IDL and the build's hash.
+# The hash is the one the release records on chain (record_release) and that
+# `solana-verify get-program-hash` returns once the version runs. The Release's
+# text is the changelog's. If the Release does not exist yet, a short one is
+# written, and replaced when the release is published.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # the Release's assets, in this job only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag matches the program's version
+        run: |
+          VERSION=$(sed -n '/^\[package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' programs/vgacha/Cargo.toml)
+          test "v$VERSION" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, crate version $VERSION"; exit 1; }
+      - name: Install solana-verify
+        run: cargo install solana-verify --version 0.5.2 --locked
+      - name: Build in the pinned image
+        working-directory: programs/vgacha
+        run: |
+          solana-verify build --library-name vgacha --arch v3
+          HASH=$(solana-verify get-executable-hash target/deploy/vgacha.so)
+          mkdir -p "$RUNNER_TEMP/release"
+          cp target/deploy/vgacha.so idl/vgacha.json "$RUNNER_TEMP/release/"
+          echo "$HASH  vgacha.so" > "$RUNNER_TEMP/release/vgacha.so.sha256"
+          echo "Verifiable build hash: \`$HASH\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Attach to the Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # The release's publisher writes the Release right after pushing the
+          # tag, so wait for it a little, then write it if it is still missing.
+          for i in $(seq 1 20); do gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break; sleep 30; done
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --verify-tag --title "VGacha $GITHUB_REF_NAME" --notes "See CHANGELOG.md."
+          gh release upload "$GITHUB_REF_NAME" --clobber \
+            "$RUNNER_TEMP/release/vgacha.so" "$RUNNER_TEMP/release/vgacha.json" "$RUNNER_TEMP/release/vgacha.so.sha256"

@@ -1,0 +1,118 @@
+name: CI
+
+# Runs on every pull request and every push to main, with no secrets. It checks
+# the program (tests, clippy, advisories, SBF build, IDL in sync), the SDK's
+# ECVRF prover against the Rust one, the scripts, the verifiable build and the
+# SDK. CONTRIBUTING.md ("Tests") lists what each job runs, and the suites that
+# need a mainnet RPC and so are not here.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The Solana version the program is built and tested with. It is the one
+  # solana-verify builds the deployed binary with (Cargo.toml,
+  # [workspace.metadata.cli]), so what is tested is what is deployed. The two
+  # move together, once solanafoundation/solana-verifiable-build has an image
+  # for the newer version (the verifiable-build job checks they agree).
+  SOLANA_VERSION: v4.3.0
+
+jobs:
+  program:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+      - name: Install the Solana CLI
+        run: |
+          sh -c "$(curl --proto '=https' --tlsv1.2 -sSfL https://release.anza.xyz/${SOLANA_VERSION}/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Unit tests and parser fuzzing
+        working-directory: programs/vgacha
+        run: cargo test --release
+      - name: Clippy
+        working-directory: programs/vgacha
+        run: rustup component add clippy && cargo clippy --all-targets -- -D warnings
+      - name: Install cargo-audit and cargo-deny
+        run: cargo install --locked cargo-audit --version 0.23.0 && cargo install --locked cargo-deny --version 0.20.2
+      - name: Known advisories in the program's dependencies
+        working-directory: programs/vgacha
+        run: cargo audit
+      - name: Advisories, sources and bans (deny.toml)
+        working-directory: programs/vgacha
+        run: cargo deny check advisories sources bans
+      - name: SBF build
+        working-directory: programs/vgacha
+        run: cargo build-sbf --arch v3
+      - name: IDL in sync with the program
+        run: scripts/vgacha/idl.sh && git diff --exit-code programs/vgacha/idl packages/vgacha/sdk/idl
+      - name: Build the Rust VRF prover the JS prover is checked against
+        working-directory: programs/vgacha
+        run: cargo build --release --example vrf_prove
+      # The scripts import the SDK's build.
+      - name: Build the SDK
+        working-directory: packages/vgacha/sdk
+        run: npm ci --ignore-scripts && npm run build
+      - name: The SDK's JS ECVRF prover against RFC 9381's vectors and, byte for byte, the Rust one
+        working-directory: packages/vgacha/sdk
+        run: VRF_PROVE="$GITHUB_WORKSPACE/programs/vgacha/target/release/examples/vrf_prove" npx vitest run test/rust-prover.test.ts
+      - name: Pull margin under load (pools of many sizes and make-ups, many players)
+        run: node scripts/vgacha/test-margin.mjs
+      - name: Governance scripts (exported transactions into proposals)
+        working-directory: scripts/vgacha/governance
+        run: npm ci --ignore-scripts --no-audit --no-fund && node test-exported.mjs
+
+  # The verifiable build. The program is rebuilt in solana-verify's pinned
+  # image, the way anyone (and OtterSec) checks that the program on chain is
+  # this source. Its hash is in the job's summary.
+  verifiable-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tests use the verifiable build's Solana version
+        run: |
+          PINNED=$(sed -n '/\[workspace.metadata.cli\]/,/^$/s/^solana *= *"\(.*\)"/\1/p' programs/vgacha/Cargo.toml)
+          test "v$PINNED" = "$SOLANA_VERSION" || { echo "SOLANA_VERSION $SOLANA_VERSION, the verifiable build v$PINNED"; exit 1; }
+      - name: Install solana-verify
+        run: cargo install solana-verify --version 0.5.2 --locked
+      - name: Build in the pinned image
+        working-directory: programs/vgacha
+        run: |
+          solana-verify build --library-name vgacha --arch v3
+          HASH=$(solana-verify get-executable-hash target/deploy/vgacha.so)
+          echo "Verifiable build hash: \`$HASH\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "$HASH"
+
+  sdk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/vgacha/sdk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: packages/vgacha/sdk/package-lock.json
+      - run: npm ci --ignore-scripts
+      - name: Generated client in sync with the IDL, types, tests, build
+        run: npm run check
+      - name: No known advisory in what the SDK ships
+        run: npm audit --omit=dev --audit-level=low
+      - name: Registry signatures and provenance of every package
+        run: npm audit signatures

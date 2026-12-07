@@ -1,0 +1,82 @@
+# Changelog
+
+Each version names the release of the VGacha program it is generated from
+and works with.
+
+## 1.0.0
+
+The first release, for the program's v1.0.0. It is generated from that
+release's IDL, for `@solana/kit` 8.6 (a peer dependency), and runs in Node
+22.12 and later, browsers, Deno, Bun and edge runtimes.
+
+- **The program, typed.** Every instruction, account, PDA, event and error,
+  generated with Codama, and a Kit client plugin. The program's IDL itself is
+  the `./idl.json` export.
+- **The pool.** `fetchPool` gives the price of a pull now, the pool's state
+  and whether the program would take a pull (`open`, `frozenUntil`,
+  `exitsFirstFrom`, `parkedFirstFrom`, `repricesFirst`). The pricing
+  arithmetic is the program's, to the unit (`pullPrice`,
+  `expectedPullTotal`, `pullMarginBps`, tiers, odds, and `listingOdds`, which
+  gives a collectible's chance on a draw, its average wait and what it is
+  paid on average were it listed). What a position has earned matches the
+  program to the unit too. It is an equal share of each pull's expected price
+  and a share of the premium by premium weight (the square root of its price,
+  capped at a $100,000 collectible's), plus the premium it earned at an
+  earlier price, kept until its next payment (`positionEarnings`,
+  `drawnEarnings`, `premiumWeightOf`, `expectedPremiumBps`). Beside the
+  average is the chance of a loss, how often a collectible is paid less than
+  its price, or half of it, by the time it is drawn (`underPriceOdds`, and in
+  `listingOdds`). An account an upgrade left at an older, shorter layout
+  reads as the program reads it.
+- **Pulls.** `getPullInstructions` is safe to send again (each pull takes the
+  wallet's next number, once) and refuses before signing what the program
+  would refuse, with typed errors carrying the figures to show the player.
+  `waitForDraw`, `fetchPullResult` and `fetchOpenPulls` follow it. Anyone can
+  finish a pull without the pool's bot (`getSettleInstructions`,
+  `getRefundPullInstructions`, `getFulfillFallbackInstructions`).
+- **Checking a draw.** `verifyPull` runs the program's own ECVRF verifier
+  (RFC 9381, decoding points as strictly as the program) and seed
+  derivation, and reports each check (`checks`), with `valid` true only for
+  what was proven. `fetchVrfKeyForPull` gives the key in force when a pull
+  was paid.
+- **Collectibles.** Deposits (Metaplex Core assets and programmable NFTs,
+  with the least value each may be priced at), withdrawals and claims, one
+  or many packed into as few transactions as fit; relists; the earnings
+  kept for a depositor whose USDC account cannot take them
+  (`getClaimOwedInstructions`); a wallet's positions and pulls.
+- **Keepers.** The SDK covers every chore anyone may run (completing and
+  stranding withdrawals, evicting and resting collectibles, reloading
+  relisted ones, the fallback draw, sweeping fees and returning rent to the
+  rent fund with `getReclaimRentInstructions`), and the pool keeper's own
+  refill. Each builder returns nothing while the program would refuse it.
+- **Sending.** `createSender` sends version 1 transactions (SIMD-0385) by
+  default, and version 0 on request or when a wallet cannot sign version 1
+  (`transactionVersionFor`). It sets the compute and loaded-data limits from
+  a simulation, with headroom, bids an `"auto"` priority fee read from the
+  pool accounts the transaction writes, within a floor and a ceiling and
+  raised on each expired attempt, and confirms by subscription or by
+  polling, looking an expired transaction up in the history before calling
+  it expired. Once a transaction went out, a failing read (a rate limit, a
+  5xx, the network) is asked again with backoff, and a subscription that
+  failed or closed falls back to polling, so a send ends with the signature,
+  the transaction's own error, `ABORTED`, `TIMEOUT` or `TRANSACTION_EXPIRED`
+  (the last three with `context.signature`), never a bare network error.
+  Builders of many collectibles pack their batches for the version they are
+  sent at, within its size, 64 accounts, the compute budget and the
+  runtime's instruction trace (64 instructions counting every one they call,
+  `estimateInstructionTrace`).
+- **Reads and errors.** `createMonotonicTransport` keeps reads from going
+  back in time and sends what the main endpoint cannot answer to a backup.
+  Events are read from logs or followed live (`watchPoolEvents`). Errors are
+  `VGachaError`s with stable codes, all listed in `VGACHA_ERROR_CODES`, and
+  the program's errors are known by code and name, with words for users
+  (`explainError`, which also reads a failure as the RPC reports it, such as
+  a simulation's `{ err, logs }`). A race lost to another transaction reads
+  as what happened, not as the rule that refused it, and `isNetworkError`
+  tells a failure of the network from one of the transaction.
+- **Two entry points sit apart from the main one**, so they are in a bundle
+  only when imported. `@vollectorid/vgacha-sdk/prover` has the ECVRF prover,
+  for the holder of the pool's VRF key, and
+  `@vollectorid/vgacha-sdk/governance` the multisigs, their pending changes
+  in words, the releases the program records, upgrade proposals and source
+  verification.

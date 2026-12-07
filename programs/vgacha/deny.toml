@@ -1,0 +1,28 @@
+# cargo-deny's settings for the program (cargo deny check advisories sources bans).
+#
+# Every advisory fails the check except the ones below, each accepted by its id
+# with the reason: "unmaintained" notices, none a vulnerability, and one bug in
+# a backend the program never builds. None can be changed from this crate (they
+# come in through Anchor, Solana's runtime crates or the test harness), and a
+# new advisory of any kind still fails the check. cargo audit reads the same
+# list from .cargo/audit.toml.
+[advisories]
+ignore = [
+  { id = "RUSTSEC-2025-0141", reason = "bincode, unmaintained: Anchor's own dependency (anchor-lang 1.2.2), the only one of these in the on-chain build" },
+  { id = "RUSTSEC-2024-0388", reason = "derivative, unmaintained: test-only, through LiteSVM (solana-syscalls, solana-poseidon, light-poseidon 0.2, ark-ec 0.4)" },
+  { id = "RUSTSEC-2024-0436", reason = "paste, unmaintained: test-only, through LiteSVM (ark-ff 0.4 and 0.5 under solana-poseidon and solana-bn254)" },
+  { id = "RUSTSEC-2025-0161", reason = "libsecp256k1, unmaintained: test-only, Solana's syscall crate (solana-syscalls) under LiteSVM" },
+  { id = "RUSTSEC-2021-0139", reason = "ansi_term, unmaintained: LiteSVM's, a test-only dependency" },
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3, a bug in its AVX-512 backend, which only a nightly build with that backend set uses: solana-address takes it outside Solana only (never in the SBF build), for the tests and tools, built on stable; 5.x, the VRF tests', is at the fixed 5.1.0" },
+]
+
+# Every crate from crates.io and nothing else. A dependency pointing at another
+# registry or a git repository fails the check (none does today).
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+# No wildcard version requirement ("*") in any dependency. Each one names the
+# versions it accepts, so the lockfile is the only thing that moves them.
+[bans]
+wildcards = "deny"

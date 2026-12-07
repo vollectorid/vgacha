@@ -1,0 +1,19 @@
+{
+  "name": "VGacha",
+  "logo": "https://vollector.id/web-app-manifest-512x512.png",
+  "description": "A community gacha on Solana for collectibles from Collector Crypt, Beezie and Rip Cars. List yours and it is paid from every pull, or pull for a chance at any collectible in the pool.",
+  "project_url": "https://vollector.id/vgacha",
+  "sdk": "https://www.npmjs.com/package/@vollectorid/vgacha-sdk",
+  "contacts": [
+    "email:hi@vollector.id",
+    "twitter:vollectorid"
+  ],
+  "policy": "https://github.com/vollectorid/vgacha/blob/main/SECURITY.md",
+  "preferred_languages": [
+    "en"
+  ],
+  "source_code": "https://github.com/vollectorid/vgacha",
+  "source_release": "v1.0.0",
+  "auditors": [],
+  "version": "1.0.0"
+}

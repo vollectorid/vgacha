@@ -1,0 +1,166 @@
+{
+  "multisig": {
+    "createKey": "5DfpkCyiTPZcsdKrE5VoTTx82ZMAWP6tDZpREP3KTEWQ",
+    "configAuthority": "11111111111111111111111111111111",
+    "autonomous": true,
+    "threshold": "2",
+    "timeLock": "172800",
+    "transactionIndex": "6",
+    "staleTransactionIndex": "2",
+    "rentCollector": null,
+    "members": [{"key":"5DfpkCyiTPZcsdKrE5VoTTx82ZMAWP6tDZpREP3KTEWQ","permissions":"7"},{"key":"CTwfbcFYVvd4NzQs8bR4WQWQ74dXW5hryXvMUUXv9JW8","permissions":"7"}]
+  },
+  "proposal 1": {"multisig":"BKzYNVKaS9esAzmDvQ9ETH4mBxtQjmkYfgrpssYas6Yr","transactionIndex":"1","status":"approved","timestamp":"1700000001","approved":["5DfpkCyiTPZcsdKrE5VoTTx82ZMAWP6tDZpREP3KTEWQ","CTwfbcFYVvd4NzQs8bR4WQWQ74dXW5hryXvMUUXv9JW8"],"rejected":[],"cancelled":[]},
+  "proposal 4": {"multisig":"BKzYNVKaS9esAzmDvQ9ETH4mBxtQjmkYfgrpssYas6Yr","transactionIndex":"4","status":"approved","timestamp":"1700000004","approved":["5DfpkCyiTPZcsdKrE5VoTTx82ZMAWP6tDZpREP3KTEWQ","CTwfbcFYVvd4NzQs8bR4WQWQ74dXW5hryXvMUUXv9JW8"],"rejected":[],"cancelled":[]},
+  "proposal 6": {"multisig":"BKzYNVKaS9esAzmDvQ9ETH4mBxtQjmkYfgrpssYas6Yr","transactionIndex":"6","status":"executed","timestamp":"1700000006","approved":["5DfpkCyiTPZcsdKrE5VoTTx82ZMAWP6tDZpREP3KTEWQ"],"rejected":[],"cancelled":[]},
+  "vault transaction 3": {
+    "multisig": "BKzYNVKaS9esAzmDvQ9ETH4mBxtQjmkYfgrpssYas6Yr",
+    "creator": "5DfpkCyiTPZcsdKrE5VoTTx82ZMAWP6tDZpREP3KTEWQ",
+    "index": "3",
+    "vaultIndex": "0",
+    "accountKeys": ["6NiTZRfp7cDuXKyfZPMSKtK5Pn8DQVn5oXS6eyAGMkeQ","3RJRn6rax1pzP3gZwdFrPsfVefHLKD9QneEEs4Fsjjz5","B2pHnVyW144DKjdXK4EsPJjhSkeusHhbGHUDSgS8cj3c","A1MUQfmBpXuk1E9jo7mXRF8QnrNXQgS3Cbgc39iu45PN","GDH2A6NDiWcb1YCkEnT83gttP3WQqWfSaSWWRLvgFzTB","CymogqBjRswCSsjZzXnkwuDqYjScSxzXZviYULWuqVQy","11111111111111111111111111111111","BPFLoaderUpgradeab1e11111111111111111111111","4tkaB9qkQgBrHxutLBpHdcqfcD8aGwT4v2wQcaSoQzJh","SysvarRent111111111111111111111111111111111","SysvarC1ock11111111111111111111111111111111"],
+    "instructions": [
+      {"programIdIndex":"0","accountIndexes":["1","2","3","0","4","5","6"],"data":"ed5abd1f6bfd7651312e302e300000000000000000000000abababababababababababababababababababab039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81110000005468652066697273742072656c65617365"},
+      {"programIdIndex":"7","accountIndexes":["4","0","5","8","9","10","1"],"data":"03000000"},
+      {"programIdIndex":"7","accountIndexes":["4","0","6","1"],"data":"0600000000280000"}
+    ]
+  },
+  "config transaction 4": {
+    "multisig": "BKzYNVKaS9esAzmDvQ9ETH4mBxtQjmkYfgrpssYas6Yr",
+    "creator": "5DfpkCyiTPZcsdKrE5VoTTx82ZMAWP6tDZpREP3KTEWQ",
+    "index": "4",
+    "actions": [{"kind":"config:add_member","member":"CTwfbcFYVvd4NzQs8bR4WQWQ74dXW5hryXvMUUXv9JW8","permissions":"7"},{"kind":"config:change_threshold","threshold":"3"},{"kind":"config:set_time_lock","timeLock":"604800"}]
+  },
+  "pending changes": [
+    {
+      "index": "1",
+      "status": "approved",
+      "approvals": "2",
+      "threshold": "2",
+      "approvedAt": "1700000001",
+      "executableAt": "1700172801",
+      "actions": [
+        {
+          "kind": "set_params",
+          "args": {
+            "params": {"treasury":"11111111111111111111111111111111","priceAuthority":"11111111111111111111111111111111","premiumBps":"450","protocolFeeBps":"100","minValue":"5","maxValue":"9","fulfillTimeoutSecs":"0","paused":true,"minFreeCollectibles":"0","minEntryValue":"0"},
+            "expectedVersion": "2"
+          }
+        },
+        {"kind":"set_guardian","args":{"guardian":"9Zmb5jxSqbLW27LqoZHrATKuczpoZbomebt1AhiVJyWx"}},
+        {"kind":"propose_admin","args":{"newAdmin":"rkfe82rZSdpsFH618bVZfdKbDPpxbsYKsSSjq6z48Hf"}},
+        {"kind":"set_keeper","args":{"keeper":"6AxBQAEmBLokthAMTknagVgiTJLSaURfL4e9is2o849N","margin":"5","shareBps":"120","allowanceMax":"9"}},
+        {"kind":"lift_freeze","args":{"frozenUntil":"1700000500"}}
+      ],
+      "release": null,
+      "undocumented": false,
+      "opaque": false,
+      "stale": true
+    },
+    {
+      "index": "3",
+      "status": "active",
+      "approvals": "1",
+      "threshold": "2",
+      "approvedAt": null,
+      "executableAt": null,
+      "actions": [
+        {
+          "kind": "record_release",
+          "release": {"index":null,"version":"1.0.0","commit":"abababababababababababababababababababab","binaryHash":"039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81","buffer":"CymogqBjRswCSsjZzXnkwuDqYjScSxzXZviYULWuqVQy","notes":"The first release","recordedAt":null}
+        },
+        {"kind":"upgrade","buffer":"CymogqBjRswCSsjZzXnkwuDqYjScSxzXZviYULWuqVQy"},
+        {"kind":"extend"}
+      ],
+      "release": {"index":null,"version":"1.0.0","commit":"abababababababababababababababababababab","binaryHash":"039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81","buffer":"CymogqBjRswCSsjZzXnkwuDqYjScSxzXZviYULWuqVQy","notes":"The first release","recordedAt":null},
+      "undocumented": false,
+      "opaque": false,
+      "stale": false
+    },
+    {
+      "index": "4",
+      "status": "approved",
+      "approvals": "2",
+      "threshold": "2",
+      "approvedAt": "1700000004",
+      "executableAt": "1700172804",
+      "actions": [{"kind":"config:add_member","member":"CTwfbcFYVvd4NzQs8bR4WQWQ74dXW5hryXvMUUXv9JW8","permissions":"7"},{"kind":"config:change_threshold","threshold":"3"},{"kind":"config:set_time_lock","timeLock":"604800"}],
+      "release": null,
+      "undocumented": false,
+      "opaque": false,
+      "stale": false
+    },
+    {"index":"5","status":"approved","approvals":"2","threshold":"2","approvedAt":"1700000005","executableAt":"1700172805","actions":[{"kind":"batch"}],"release":null,"undocumented":false,"opaque":true,"stale":false}
+  ],
+  "pending changes: multisig": {
+    "createKey": "5DfpkCyiTPZcsdKrE5VoTTx82ZMAWP6tDZpREP3KTEWQ",
+    "configAuthority": "11111111111111111111111111111111",
+    "autonomous": true,
+    "threshold": "2",
+    "timeLock": "172800",
+    "transactionIndex": "6",
+    "staleTransactionIndex": "2",
+    "rentCollector": null,
+    "members": [{"key":"5DfpkCyiTPZcsdKrE5VoTTx82ZMAWP6tDZpREP3KTEWQ","permissions":"7"},{"key":"CTwfbcFYVvd4NzQs8bR4WQWQ74dXW5hryXvMUUXv9JW8","permissions":"7"}]
+  },
+  "pending changes: proposal 1 in words": ["changes the pool's parameters: depositors' premium (bps) 300 to 450, pauses the pool","names 9Zmb5jxSqbLW27LqoZHrATKuczpoZbomebt1AhiVJyWx as the guardian (who can pause the pool, or freeze it for up to 10 days)","hands the pool's admin role to rkfe82rZSdpsFH618bVZfdKbDPpxbsYKsSSjq6z48Hf","names 6AxBQAEmBLokthAMTknagVgiTJLSaURfL4e9is2o849N as the keeper, its share of the fees 120 bps, its allowance up to 9 base units","ends the guardian's freeze before its time, so withdrawals and claims open again at once"],
+  "releases": [
+    {
+      "index": "0",
+      "version": "0.9.0",
+      "commit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "binaryHash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "buffer": "CymogqBjRswCSsjZzXnkwuDqYjScSxzXZviYULWuqVQy",
+      "notes": "Earlier",
+      "recordedAt": "1690000000",
+      "address": "A1MUQfmBpXuk1E9jo7mXRF8QnrNXQgS3Cbgc39iu45PN"
+    }
+  ],
+  "upgrade authority": "3RJRn6rax1pzP3gZwdFrPsfVefHLKD9QneEEs4Fsjjz5",
+  "extension needed": 11000,
+  "upgrade proposal": [
+    {
+      "program": "6NiTZRfp7cDuXKyfZPMSKtK5Pn8DQVn5oXS6eyAGMkeQ",
+      "accounts": [
+        {"address":"3RJRn6rax1pzP3gZwdFrPsfVefHLKD9QneEEs4Fsjjz5","signer":true,"writable":true},
+        {"address":"B2pHnVyW144DKjdXK4EsPJjhSkeusHhbGHUDSgS8cj3c","signer":false,"writable":true},
+        {"address":"Ai8YJdBGmLXH32HVfuNNbznpcCaPYv4WFZY6NyrcdKup","signer":false,"writable":true},
+        {"address":"6NiTZRfp7cDuXKyfZPMSKtK5Pn8DQVn5oXS6eyAGMkeQ","signer":false,"writable":false},
+        {"address":"GDH2A6NDiWcb1YCkEnT83gttP3WQqWfSaSWWRLvgFzTB","signer":false,"writable":false},
+        {"address":"CymogqBjRswCSsjZzXnkwuDqYjScSxzXZviYULWuqVQy","signer":false,"writable":false},
+        {"address":"11111111111111111111111111111111","signer":false,"writable":false}
+      ],
+      "data": "7Vq9H2v9dlExLjIuMAAAAAAAAAAAAAAAEhISEhISEhISEhISEhISEhISEhIDkFjG8sDLSSxTOwpNFO93zA94q8zO1Sh9hKGiARz7gQUAAABGaXhlcw=="
+    },
+    {
+      "program": "BPFLoaderUpgradeab1e11111111111111111111111",
+      "accounts": [
+        {"address":"GDH2A6NDiWcb1YCkEnT83gttP3WQqWfSaSWWRLvgFzTB","signer":false,"writable":true},
+        {"address":"6NiTZRfp7cDuXKyfZPMSKtK5Pn8DQVn5oXS6eyAGMkeQ","signer":false,"writable":true},
+        {"address":"CymogqBjRswCSsjZzXnkwuDqYjScSxzXZviYULWuqVQy","signer":false,"writable":true},
+        {"address":"4tkaB9qkQgBrHxutLBpHdcqfcD8aGwT4v2wQcaSoQzJh","signer":false,"writable":true},
+        {"address":"SysvarRent111111111111111111111111111111111","signer":false,"writable":false},
+        {"address":"SysvarC1ock11111111111111111111111111111111","signer":false,"writable":false},
+        {"address":"3RJRn6rax1pzP3gZwdFrPsfVefHLKD9QneEEs4Fsjjz5","signer":true,"writable":false}
+      ],
+      "data": "AwAAAA=="
+    }
+  ],
+  "upgrade proposal: release": "Ai8YJdBGmLXH32HVfuNNbznpcCaPYv4WFZY6NyrcdKup",
+  "ExtendProgram": {
+    "program": "BPFLoaderUpgradeab1e11111111111111111111111",
+    "accounts": [
+      {"address":"GDH2A6NDiWcb1YCkEnT83gttP3WQqWfSaSWWRLvgFzTB","signer":false,"writable":true},
+      {"address":"6NiTZRfp7cDuXKyfZPMSKtK5Pn8DQVn5oXS6eyAGMkeQ","signer":false,"writable":true},
+      {"address":"11111111111111111111111111111111","signer":false,"writable":false},
+      {"address":"3RJRn6rax1pzP3gZwdFrPsfVefHLKD9QneEEs4Fsjjz5","signer":true,"writable":true}
+    ],
+    "data": "BgAAAAAoAAA="
+  },
+  "vault 2": "VL5Mt2yDqtYmHJyH7GyujHC1ivrhcbSq9e4xNmmhSDB",
+  "binary hash": "57e8310931615cb786e0923d1ef88d4ad9f0ab74bf85a807f77fe2a8915001e4",
+  "binary hash, from a buffer": "57e8310931615cb786e0923d1ef88d4ad9f0ab74bf85a807f77fe2a8915001e4",
+  "release view": {"index":null,"version":"1","commit":"01","binaryHash":"02","buffer":null,"notes":"n","recordedAt":null},
+  "verification": {"verified":true,"repo":"https://example.com/pool","commit":"abcdef1234","onChainHash":"bb","checkedAt":"2026-11-01T00:00:00Z","signer":"Ao8fuA7zzg1xXSBrji3sux4DCEZ98F354xp1WAZ9Mnr7"},
+  "verification, a hash that differs": {"verified":false,"repo":"https://example.com/pool","commit":null,"onChainHash":"bb","checkedAt":"2026-11-01T00:00:00Z","signer":"Ao8fuA7zzg1xXSBrji3sux4DCEZ98F354xp1WAZ9Mnr7"}
+}

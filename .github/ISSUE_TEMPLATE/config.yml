@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability (privately)
+    url: https://github.com/vollectorid/vgacha/security/advisories/new
+    about: Anything that could put funds or collectibles at risk goes here, never in a public issue. See SECURITY.md.
+  - name: Questions about using the pool
+    url: https://vollector.id/vgacha
+    about: The app, and how to reach the team.

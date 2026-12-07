@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": false,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "skipLibCheck": true,
+    "declaration": true,
+    "noEmit": true,
+    "types": [
+      "node"
+    ],
+    "paths": {
+      "@vollectorid/vgacha-sdk/prover": ["./src/prover.ts"],
+      "@vollectorid/vgacha-sdk/governance": ["./src/governance.ts"],
+      "@vollectorid/vgacha-sdk": [
+        "./src/index.ts"
+      ]
+    },
+    "allowImportingTsExtensions": false
+  },
+  "include": [
+    "src",
+    "test",
+    "examples"
+  ]
+}

@@ -1,0 +1,74 @@
+# Changelog
+
+Every release of the VGacha program (`programs/vgacha`), newest first, in the
+style of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
+follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and are
+tagged `v<version>`. The SDK has its own changelog,
+[packages/vgacha/sdk/CHANGELOG.md](packages/vgacha/sdk/CHANGELOG.md), and its
+own tags (`sdk-v<version>`).
+
+Each release is also recorded on chain by `record_release`, with its version,
+commit, notes and the SHA-256 of its code (which the program checks against
+the code it deploys). Each entry below lists:
+
+| Field | What it is |
+|---|---|
+| Tag | the release's tag and its GitHub Release, which has the verifiable build (`vgacha.so`), the IDL and the build's hash attached |
+| Commit | the commit the tag points to, which is the one the release records |
+| Verifiable build hash | what `solana-verify get-program-hash` returns for the program once this version runs (see the README's [Verify it](README.md#verify-it)) |
+| Squads proposal | the code multisig's proposal that recorded the release and upgraded the program, after its 7-day time lock |
+| record_release | the release record on chain, whose first transaction is the `record_release` call |
+| Audit | the audit covering this version, if any |
+
+A release's commit, hash and record are known only once its tag is pushed and
+its proposal made, so they are written into its entry at the next release.
+Until then, its GitHub Release and the chain hold them.
+
+## Unreleased
+
+Nothing yet.
+
+## v1.0.0 (2026-12-07)
+
+- Tag: [v1.0.0](https://github.com/vollectorid/vgacha/releases/tag/v1.0.0)
+- Commit: the commit tag v1.0.0 points to (`git rev-parse v1.0.0^{commit}`), written here at the next release
+- Verifiable build hash: in this version's GitHub Release (`vgacha.so.sha256`) and on chain, written here at the next release
+- Squads proposal: none: recorded by the deployer before the upgrade authority went to the code multisig
+- record_release: release 0, account [`99JDWDT53tTNm2AtyuhYE3ihQnppKKAAJz4xnzwtXY89`](https://explorer.solana.com/address/99JDWDT53tTNm2AtyuhYE3ihQnppKKAAJz4xnzwtXY89) (its first transaction is the record_release call)
+- Audit: not yet externally audited (see the README's [Security and audits](README.md#security-and-audits))
+
+### Notes
+
+The pool at launch.
+
+The first release, v1.0.0, of the VGacha pool on Solana mainnet.
+
+- **The pool.** Collectibles of the admitted collections (Metaplex Core
+  assets and programmable NFTs) are held in the program's custody. A
+  depositor's collectible earns from every pull while it is in the draw. It
+  gets an equal share of the pull's expected price and a share of the premium
+  by premium weight, the square root of its price, capped at a $100,000
+  collectible's. It can be withdrawn, with what it earned, at any time.
+- **Pulls.** A pull of 1 to 10 collectibles costs the pool's harmonic-mean
+  price plus the depositors' premium (8%) and the protocol's fee (2%). Each
+  collectible is charged its price at its own draw, the rest is refunded,
+  and what is drawn is the player's at once.
+- **Prices.** The pool's price authority sets each collectible's price,
+  within the pool's bounds and ×2 or ÷2 per 24-hour window, and never in the
+  draw while a pull is pending. A deposit enters at the entry minimum or more
+  ($100 at launch). A collectible priced under half of it rests out of the
+  draw, earning nothing, until it is priced back at or above that line.
+- **Randomness.** Each draw comes from an RFC 9381 ECVRF proof the program
+  verifies on chain, reading points strictly as the RFC requires. Past the
+  pool's proof timeout (2 minutes at launch, 1 to 3 by its settings), anyone
+  can draw the pull from a slot hash fixed when it was paid
+  (`fulfill_fallback`).
+- **Nothing waits on the operator.** Anyone can settle, refund, complete
+  withdrawals, evict, and return the accounts' rent above their minimum to
+  the rent fund as Solana's rent falls (`reclaim_rent`). Withdrawals and
+  relisted collectibles go before new pulls.
+- **Governance.** Code upgrades wait 7 days and settings changes 48 hours,
+  each behind a Squads multisig. A guardian can pause pulls and deposits,
+  or freeze the pool for at most 10 days. Every release is recorded on
+  chain with the hash of its verifiable build (`record_release`).
+- **The SDK** for this release is `@vollectorid/vgacha-sdk` 1.0.0.

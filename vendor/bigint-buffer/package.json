@@ -1,0 +1,9 @@
+{
+  "name": "bigint-buffer",
+  "version": "1.1.6-purejs.0",
+  "description": "bigint-buffer 1.1.5 without its native addon: the package's own pure-JS conversions (see README.md).",
+  "license": "Apache-2.0",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "LICENSE", "README.md"]
+}
