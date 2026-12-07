@@ -65,7 +65,7 @@
     "build": "tsdown",
     "lint": "biome lint .",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.src.json",
-    "test": "vitest run --project unit",
+    "test": "vitest run --project unit --project goldens",
     "test:bundle": "vitest run --project bundle",
     "test:validator": "vitest run test/validator.test.ts",
     "package-check": "publint --strict && attw --pack . --profile esm-only",
