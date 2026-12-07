@@ -1,24 +1,27 @@
 version: 2
-# Updates are proposed, never merged on their own; each waits a week after
-# its release first (a hijacked release is usually caught within days).
+# Alerts only. Each release rebuilds this repository's tree from the one it
+# is published from, so an update merged here would be undone by the next
+# release: updates are made there and come out with a release. With no pull
+# requests open (open-pull-requests-limit: 0), Dependabot still raises an
+# alert for a dependency with a known advisory.
 updates:
   - package-ecosystem: npm
     directory: /packages/vgacha/sdk
     schedule: { interval: weekly }
-    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 0
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly }
-    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 0
   - package-ecosystem: npm
     directory: /scripts/vgacha/governance
     schedule: { interval: weekly }
-    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 0
   - package-ecosystem: cargo
     directory: /programs/vgacha
     schedule: { interval: weekly }
-    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
-    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 0
