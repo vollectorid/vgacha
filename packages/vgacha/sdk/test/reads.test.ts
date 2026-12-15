@@ -605,6 +605,27 @@ describe("reads that never go back in time", () => {
     const failures = [{ code: -32001 }, new TypeError("fetch failed"), new Error("429 Too Many Requests"), new Error("Transaction simulation failed: custom program error"), { code: -32016, message: "minimum context slot" }];
     expect(failures.map(isUnreachable)).toEqual(g("unreachable"));
   });
+
+  it("asks the backup once when the main endpoint stays behind past every try, and keeps the main answer when it cannot help", async () => {
+    const lagging = () => fake((method) => (method === "getBalance" ? { result: { context: { slot: 500n }, value: 1n } } : { error: { code: -32016, message: "Minimum context slot has not been reached" } }));
+    const main = lagging();
+    const spare = fake(() => ({ result: { context: { slot: 520n }, value: 7n } }));
+    const m = createMonotonicTransport(main.t, { backup: spare.t, tries: 3, waitMs: 1 });
+    await m(request("getBalance", ["x", { commitment: "confirmed" }]));
+    const res = await m(request("getAccountInfo", ["y", { commitment: "confirmed" }])) as { result: { value: bigint } };
+    expect(res.result.value).toBe(7n);
+    expect(main.calls.filter((c) => c.method === "getAccountInfo")).toHaveLength(4);
+    // Asked at the floor too, and its answer raises it.
+    expect((spare.calls[0]!.params[1] as { minContextSlot: bigint }).minContextSlot).toBe(500n);
+    expect([m.backupCalls, m.floor.confirmed]).toEqual([1, 520n]);
+    // A backup as far behind (or failing) leaves the main endpoint's "behind" to the caller, as with no backup.
+    const behindToo = createMonotonicTransport(lagging().t, { backup: lagging().t, tries: 1, waitMs: 1 });
+    await behindToo(request("getBalance", ["x", { commitment: "confirmed" }]));
+    expect(await behindToo(request("getAccountInfo", ["y", { commitment: "confirmed" }]))).toEqual({ error: { code: -32016, message: "Minimum context slot has not been reached" } });
+    const broken = createMonotonicTransport(lagging().t, { backup: (async () => { throw new TypeError("fetch failed"); }) as RpcTransport, tries: 1, waitMs: 1 });
+    await broken(request("getBalance", ["x", { commitment: "confirmed" }]));
+    expect((await broken(request("getAccountInfo", ["y", { commitment: "confirmed" }])) as { error: { code: number } }).error.code).toBe(-32016);
+  });
 });
 
 const http = (statusCode: number) => new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, { statusCode, message: "", headers: new Headers() });

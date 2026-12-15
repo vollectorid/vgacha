@@ -60,8 +60,8 @@ async function holdsItsSlot(rpc: Rpc<GetAccountInfoApi>, page: Address, pos: Pic
 const drawnError = (asset: Address) =>
   new VGachaError("POSITION_DRAWN", `${asset} was just drawn in a pull, so it becomes the player's once settled (within seconds) and can no longer be claimed or withdrawn`);
 
-/** How a many-builder sizes its batches: the version and lookup tables they will be sent with, and the program (for compute estimates). */
-const packShape = (args: TransactionShape, programAddress: Address): PackShape => ({ version: args.version, addressLookupTables: args.addressLookupTables, programAddress });
+/** How a many-builder sizes its batches: the version, lookup tables and room to keep they will be sent with, and the program (for compute estimates). */
+const packShape = (args: TransactionShape, programAddress: Address): PackShape => ({ version: args.version, addressLookupTables: args.addressLookupTables, reserve: args.reserve, programAddress });
 const packGroups = packInstructionGroups;
 
 /** The unix time in a Clock sysvar's bytes (0 when unreadable). */
@@ -135,7 +135,11 @@ export type PullPlan = {
 /**
  * Pay for `count` pulls (1 to MAX_PULLS) at most `maxUnitPrice` each
  * (default: the quoted price plus pullMarginBps, which covers this pull's
- * own draws, those queued ahead and those landing while it is signed). The pull
+ * own draws, those queued ahead and those landing while it is signed). A
+ * multisig's vault signs much later than a wallet, so it passes `ahead` for
+ * the draws that may land until its proposal runs (the pool's pace times the
+ * approval time) or a higher `maxUnitPrice`, and `unsentPulls` for its pulls
+ * proposed and not yet run. The pull
  * pays in the maximum per draw. Each draw is charged the pool's price at
  * that moment, and the remainder is refunded (getRefundPullInstructions). If
  * the price passes the maximum mid-pull, the remaining draws are skipped and
@@ -156,6 +160,18 @@ export type PullPlan = {
 export async function getPullInstructions(args: {
   rpc: Rpc<GetAccountInfoApi & GetMultipleAccountsApi & GetMinimumBalanceForRentExemptionApi>;
   player: TransactionSigner; count: number; maxUnitPrice?: bigint; autoRelistMax?: bigint; nonce?: bigint;
+  /**
+   * This wallet's pulls built but not on chain yet, such as a multisig's
+   * proposals still waiting for approval. The program takes nonces in order,
+   * so this pull is built for the nonce after theirs. Not with `nonce`.
+   */
+  unsentPulls?: number;
+  /**
+   * The account that pays the transaction's fee, when not the player (a
+   * multisig member who executes the vault's pull). The fee is then not
+   * counted against the player's SOL.
+   */
+  feePayer?: TransactionSigner;
   /** The USDC account the pull pays from (one of the player's, of the pool's mint). Defaults to the player's associated one. */
   playerUsdc?: Address;
   /**
@@ -184,6 +200,8 @@ export async function getPullInstructions(args: {
   if (args.tip != null && (args.tip < 0n || args.tip > MAX_TIP)) throw new VGachaError("INVALID_TIP", `the fallback tip must be 0 to ${MAX_TIP} lamports (it is in lamports, not SOL)`);
   if (args.maxUnitPrice != null && (args.maxUnitPrice <= 0n || args.maxUnitPrice > U64_MAX)) throw new VGachaError("INVALID_OPTIONS", `maxUnitPrice must be 1 to ${U64_MAX} USDC base units`);
   if (args.autoRelistMax != null && (args.autoRelistMax < 0n || args.autoRelistMax > U64_MAX)) throw new VGachaError("INVALID_OPTIONS", `autoRelistMax must be 0 to ${U64_MAX} USDC base units`);
+  if (args.unsentPulls != null && (!Number.isSafeInteger(args.unsentPulls) || args.unsentPulls < 0)) throw new VGachaError("INVALID_OPTIONS", "unsentPulls must be a whole number, 0 or more");
+  if (args.unsentPulls && args.nonce != null) throw new VGachaError("INVALID_OPTIONS", "pass nonce or unsentPulls, not both");
   // One read for the config, wallet, clock, pull counter, Rent sysvar and,
   // when the pool's mint is cached, the player's USDC account (otherwise read
   // after). Rents are computed from the sysvar rather than queried one by one.
@@ -255,9 +273,9 @@ export async function getPullInstructions(args: {
     throw new VGachaError("NOT_ENOUGH_USDC", `the pull pays in ${maxTotal} USDC base units (its maximum per collectible; what is not charged comes back) and this wallet holds ${held}`, { context: { maxTotal, held } });
   }
   // The wallet's next nonce from its on-chain counter (0 before its first
-  // pull). The program accepts only that nonce, so a resent pull can never be
-  // paid twice.
-  const nonce = args.nonce ?? (counter ? decodePlayerStateData(counter.data).nextNonce : 0n);
+  // pull), after any of its pulls not sent yet. The program accepts only
+  // that nonce, so a resent pull can never be paid twice.
+  const nonce = args.nonce ?? (counter ? decodePlayerStateData(counter.data).nextNonce : 0n) + BigInt(args.unsentPulls ?? 0);
   const [request] = await findRequestPda({ player: player.address, nonce }, { programAddress });
   const build = (tip: bigint) => getRequestPullInstructionAsync({
     player, request, playerUsdc,
@@ -270,10 +288,11 @@ export async function getPullInstructions(args: {
   const ix = await build(tip);
   // A wallet's first pull also creates its pull counter.
   const counterRent = counter ? 0n : await rpc.getMinimumBalanceForRentExemption(BigInt(getPlayerStateSize())).send();
-  const needs = requestRent + positionRent * BigInt(count) + tip + counterRent + fee + walletRent;
+  const paysFee = args.feePayer == null || args.feePayer.address === player.address;
+  const needs = requestRent + positionRent * BigInt(count) + tip + counterRent + (paysFee ? fee : 0n) + walletRent;
   const lamports = wallet?.lamports ?? 0n;
   if (lamports < needs) {
-    throw new VGachaError("NOT_ENOUGH_SOL", `the pull needs ${needs} lamports in this wallet (rent and the fallback's tip it sets aside, and the fee) and it holds ${lamports}`, { context: { needs, lamports } });
+    throw new VGachaError("NOT_ENOUGH_SOL", `the pull needs ${needs} lamports in this wallet (rent and the fallback's tip it sets aside${paysFee ? ", and the fee" : ""}) and it holds ${lamports}`, { context: { needs, lamports } });
   }
   return {
     instructions: [ix], request, nonce, unitPrice, maxUnitPrice, total, maxTotal, tip, marginBps,
@@ -288,8 +307,10 @@ export async function getPullInstructions(args: {
  * one cannot receive. When the player sends its own refund and its associated
  * account is missing, it is created first; when that account cannot receive
  * (frozen, or handed to another owner), a new USDC account of the player's is
- * created for it (a fresh keypair, which signs; returned as `playerUsdc`),
- * both at the player's cost. Anyone else gets null for a player whose
+ * created for it (a fresh keypair, which signs, or `newPlayerUsdc` when given;
+ * returned as `playerUsdc`), both at the player's cost. A multisig's vault
+ * cannot sign for a fresh keypair, so it passes its vault transaction's
+ * ephemeral signer as `newPlayerUsdc`. Anyone else gets null for a player whose
  * associated account is missing or cannot receive, because third parties do
  * not pay for an account its owner can close, and the refund waits in the pull until
  * the player can take it. Null when nothing is owed, and while the guardian's
@@ -298,6 +319,8 @@ export async function getPullInstructions(args: {
  */
 export async function getRefundPullInstructions(args: {
   rpc: ReadRpc & Rpc<GetMinimumBalanceForRentExemptionApi>; request: Address; caller: TransactionSigner; playerUsdc?: Address;
+  /** The signer for the player's new USDC account, when one is needed, in place of a fresh keypair. */
+  newPlayerUsdc?: TransactionSigner;
 } & ProgramOptions): Promise<{ instructions: Instruction[]; amount: bigint; playerUsdc: Address } | null> {
   const { rpc, request, caller, programAddress = VGACHA_PROGRAM_ADDRESS } = args;
   const { config, now, more: [reqRaw] } = await configAndClock(rpc, programAddress, [request]);
@@ -318,7 +341,7 @@ export async function getRefundPullInstructions(args: {
   }
   // Its associated account cannot receive, so it gets a new USDC account of its own.
   const lamports = await rpc.getMinimumBalanceForRentExemption(BigInt(getTokenSize())).send();
-  const fresh = await freshTokenAccountInstructions({ payer: caller, owner: player, mint: config.usdcMint, lamports });
+  const fresh = await freshTokenAccountInstructions({ payer: caller, owner: player, mint: config.usdcMint, lamports, account: args.newPlayerUsdc });
   return { instructions: [...fresh.instructions, await refund(fresh.account.address)], amount, playerUsdc: fresh.account.address };
 }
 

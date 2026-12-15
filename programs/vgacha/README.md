@@ -367,6 +367,34 @@ while frozen nor part of governance.
 **Upgrades without migrations.** New fields go at the end of an account and
 read as zero on older accounts, and `grow_account` extends an account in place.
 
+## Programs and multisigs as players
+
+Any account that can sign can deposit, pull, claim and withdraw, a program's
+PDA included, since no instruction asks for a key on the curve. This was run
+on a local validator with mainnet's features, through Squads v4's mainnet
+program and through a test program that calls VGacha by CPI.
+
+- The signer pays the rent of what it opens (its position, its pull and its
+  pull counter) through the System program, so it must be a System account
+  with no data, as a Squads vault or an SPL Governance treasury is. The
+  System program refuses a PDA that holds data.
+- Rust programs call VGacha with this crate's `cpi` feature (`vgacha::cpi`).
+  Every account is passed in, the PDAs from their seeds in the IDL, and
+  `root` and the pages as Config and Root name them, since they are not
+  PDAs. A pNFT takes eleven remaining accounts in the order `tm.rs` checks
+  them, and `claim_many` takes page and position pairs. The SDK builds the
+  same instructions with the PDA as a no-op signer, which is the simplest way
+  to get them right.
+- A pNFT deposit made by a program reaches five levels of calls (the program,
+  VGacha, Token Metadata, the Associated Token program and the System
+  program), the runtime's limit until SIMD-0268 raises it. When that program
+  is itself called by another one, as when a Squads vault transaction runs
+  it, the transaction must first create the pool authority's token account
+  for the pNFT with the Associated Token program's CreateIdempotent, which
+  anyone can send.
+- A multisig signs long after its instructions are built. The SDK's README
+  covers what that changes, under Multisig vaults.
+
 ## Known limits
 
 - **The price authority sets what pulls cost**, within the bounds above. Its

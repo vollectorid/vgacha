@@ -3,6 +3,40 @@
 Each version names the release of the VGacha program it is generated from
 and works with.
 
+## 1.1.0
+
+For the program's v1.0.0, its IDL unchanged.
+
+For a Squads multisig's vault as a depositor or player, tested end to end on
+a local validator with Squads v4's mainnet program.
+
+- `reserve` in `TransactionShape` leaves part of each limit free (bytes,
+  accounts, compute units and the instruction trace), so the many-builders
+  pack batches that still fit once another transaction carries them.
+  `SQUADS_VAULT_RESERVE` is what a Squads v4 proposal and its execute take, at
+  either version.
+- `estimateComputeUnits` counts `claim_many` by its positions (30,000 and
+  10,000 a position), as measured, in place of a flat 60,000.
+- `getPullInstructions` takes `unsentPulls`, the wallet's pulls built but not
+  yet on chain, and builds this one for the nonce after theirs. It also takes
+  `feePayer`, and leaves the network fee out of the player's SOL when someone
+  else pays it.
+- `getRefundPullInstructions` takes `newPlayerUsdc`, the signer for the new
+  USDC account a refund needs when the player's cannot receive, in place of a
+  fresh keypair a vault cannot sign for. `freshTokenAccountInstructions` takes
+  `account` for the same.
+- `fetchVerification` gives the repository without the commit OtterSec appends
+  to its URL (`/tree/<commit>`), so it compares with the repository a pool
+  publishes. The commit stays in `commit`.
+
+## 1.0.1
+
+For the program's v1.0.0, its IDL unchanged.
+
+- `createMonotonicTransport` also sends to the backup, once, a call the main
+  endpoint still answers from behind after every try. The backup's answer
+  stands if it has one; otherwise the call fails as before.
+
 ## 1.0.0
 
 The first release, for the program's v1.0.0. It is generated from that

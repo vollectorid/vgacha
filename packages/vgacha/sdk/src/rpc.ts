@@ -8,7 +8,8 @@
  * the highest slot each answer reports (a read's or a simulation's context,
  * a confirmed signature status) and asks later reads, simulations and
  * preflights for at least that slot (`minContextSlot`). A node behind it
- * answers -32016 and the call is retried.
+ * answers -32016 and the call is retried; one still behind after every try is
+ * passed over for the backup, once.
  *
  *   const transport = createMonotonicTransport(createDefaultRpcTransport({ url }), { backup: createDefaultRpcTransport({ url: spare }) });
  *   const rpc = createSolanaRpcFromTransport(transport);
@@ -102,8 +103,9 @@ const behind = (error: unknown) => {
  * with `backup` for calls it cannot answer at all (isUnreachable). Calls at
  * "processed" wait for the highest slot seen at any level, and others only
  * for the highest confirmed one. A node behind the floor is asked again up to
- * `tries` times, `waitMs` apart. Pass `floor` to share one floor between
- * transports (a scanning endpoint and the main one).
+ * `tries` times, `waitMs` apart, then the backup once (its answer stands if it
+ * has one). Pass `floor` to share one floor between transports (a scanning
+ * endpoint and the main one).
  */
 export function createMonotonicTransport(
   transport: RpcTransport,
@@ -120,7 +122,8 @@ export function createMonotonicTransport(
     const cfgAt = at != null ? params?.[at] : [...(params ?? [])].reverse().find(isConfig);
     const cfg = isConfig(cfgAt) ? cfgAt : {};
     const level = String(cfg.commitment ?? cfg.preflightCommitment ?? "confirmed");
-    const call = async (): Promise<T> => {
+    // One call through `via` (the main transport; the backup when the main one lags for long).
+    const call = async (via: RpcTransport = transport): Promise<T> => {
       let body = config;
       if (at != null && params) {
         const want = level === "processed" && floor.processed > floor.confirmed ? floor.processed : floor.confirmed;
@@ -132,6 +135,7 @@ export function createMonotonicTransport(
           body = { ...config, payload: { ...(payload as object), params: next } };
         }
       }
+      if (via !== transport) return (await via(body)) as T;
       try {
         const res = (await transport(body)) as { error?: unknown };
         if (spare && res && typeof res === "object" && res.error && isUnreachable(res.error)) {
@@ -146,10 +150,19 @@ export function createMonotonicTransport(
       }
     };
     for (let i = 0; ; i++) {
-      const res = (await call()) as { result?: unknown; error?: unknown };
-      if (res && typeof res === "object" && res.error && behind(res.error) && i < tries) {
-        await new Promise((r) => setTimeout(r, waitMs));
-        continue;
+      let res = (await call()) as { result?: unknown; error?: unknown };
+      if (res && typeof res === "object" && res.error && behind(res.error)) {
+        if (i < tries) {
+          await new Promise((r) => setTimeout(r, waitMs));
+          continue;
+        }
+        // Still behind after every try: a node that lags for long is passed over for the backup, once
+        // (its answer stands if it has one; else the main node's "behind" is returned as before).
+        if (spare) {
+          out.backupCalls++;
+          const alt = (await call(spare).catch(() => null)) as { result?: unknown; error?: unknown } | null;
+          if (alt && typeof alt === "object" && !alt.error) res = alt;
+        }
       }
       const result = res?.result as { context?: { slot?: unknown }; value?: unknown } | undefined;
       raiseSlotFloor(floor, asSlot(result?.context?.slot), level);

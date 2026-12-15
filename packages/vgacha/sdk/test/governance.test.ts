@@ -206,6 +206,10 @@ describe("governance, as the JavaScript client read it", () => {
     expect(plain(ours)).toEqual(g("verification"));
     expect(ours).toEqual({ verified: true, repo: "https://example.com/pool", commit: "abcdef1234", onChainHash: "bb", checkedAt: "2026-11-01T00:00:00Z", signer: authority });
     expect(asked).toEqual([`${VERIFY_API_URL}/status-all/${PROGRAM}`]);
+    // OtterSec names the repository with the commit appended: the repository alone.
+    for (const url of ["https://example.com/pool/tree/abcdef1234", "https://example.com/pool/tree/abcdef1234/", "https://example.com/pool/"]) {
+      expect((await fetchVerification(authority, { fetch: answering([{ ...rows[1], repo_url: url }]) }))?.repo).toBe("https://example.com/pool");
+    }
     // A hash that differs from the build, or a commit that is not one: not verified, no commit.
     const mismatched = [{ ...rows[1], executable_hash: "cc", commit: "not a commit" }];
     expect(plain(await fetchVerification(authority, { fetch: answering(mismatched) })))

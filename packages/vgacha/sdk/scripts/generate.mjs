@@ -96,10 +96,12 @@ const CONTENDED = new Set(["config", "root", "page", "page0", "last_page", "vaul
 const PAGES_IN_REMAINING = new Set(["fulfill_pull", "fulfill_fallback", "reclaim_rent"]);
 // Compute estimates for packing, from what the program's runs on a validator
 // measured: a draw 170,000; reclaim_rent 10,000
-// and 2,500 for each page past its named accounts; any other 60,000 (a pNFT
-// moved through Token Metadata is counted apart, from its accounts).
-const COMPUTE = { fulfill_pull: 170_000, fulfill_fallback: 170_000, reclaim_rent: 10_000 };
-const COMPUTE_PER_EXTRA_ACCOUNT = { reclaim_rent: 2_500 };
+// and 2,500 for each page past its named accounts; claim_many 30,000 and
+// 5,000 for each account of its page and position pairs (about 8,100 a
+// position measured); any other 60,000 (a pNFT moved through Token Metadata
+// is counted apart, from its accounts).
+const COMPUTE = { fulfill_pull: 170_000, fulfill_fallback: 170_000, reclaim_rent: 10_000, claim_many: 30_000 };
+const COMPUTE_PER_EXTRA_ACCOUNT = { reclaim_rent: 2_500, claim_many: 5_000 };
 const DEFAULT_COMPUTE = 60_000;
 for (const name of [...PAGES_IN_REMAINING, ...Object.keys(COMPUTE), ...Object.keys(COMPUTE_PER_EXTRA_ACCOUNT)]) {
   if (!idl.instructions.some((ix) => ix.name === name)) throw new Error(`generate.mjs names ${name}, which is no instruction of the IDL`);

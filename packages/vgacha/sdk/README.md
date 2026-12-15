@@ -121,6 +121,15 @@ const { signatures } = await sendBatches({ send, feePayer: owner, version: trans
   build: (shape) => getClaimManyInstructions({ rpc, owner, assets, ...shape }) });
 ```
 
+**Wallet warnings.** Wallets simulate a transaction before they show it,
+and warn that a page may be malicious when they cannot predict what it does.
+Ask the wallet to sign (`solana:signTransaction`, the default signer) and
+let `send` broadcast it through your RPC, as Phantom's guidance asks. `send`
+simulates the exact transaction first, declares its limits and broadcasts
+with preflight. Keep the wallet the only signer, or let it sign first: `send`
+adds other keypairs' signatures after the wallet's. Sign and send through the
+wallet only when it offers nothing else.
+
 **Wallets that only sign and send.** A signer that only sends (a wallet
 offering `solana:signAndSendTransaction` alone, Kit's
 `TransactionSendingSigner`) signs and sends the transaction itself, and
@@ -173,7 +182,49 @@ instruction trace, 64 instructions counting every one they call
 `packInstructionGroups` packs groups of instructions with it. At version 1 a
 batch of draws is bounded by compute (about seven `fulfill_pull` a
 transaction), a batch of deposits by the trace (ten Core collectibles, two
-pNFTs), and at version 0 mostly by size.
+pNFTs), and at version 0 mostly by size. `reserve` leaves part of each
+limit free, for instructions another transaction will carry.
+
+### Multisig vaults
+
+A Squads v4 vault deposits, pulls, claims and withdraws like any wallet. Build
+the instructions with the vault as the signer (`createNoopSigner(vault)`) and
+put them in a vault transaction for the members to approve and execute.
+
+```ts
+const owner = createNoopSigner(vault);
+const { transactions } = await getClaimManyInstructions({ rpc, owner, assets, reserve: SQUADS_VAULT_RESERVE });
+const plan = await getPullInstructions({ rpc, player: owner, count: 1, unsentPulls, feePayer: member, ahead });
+```
+
+A vault signs long after its instructions are built, inside another
+transaction, which changes a few things.
+
+- Batches must leave what the proposal and its execute take, which is what
+  `reserve: SQUADS_VAULT_RESERVE` does.
+- Pack at the version the members will sign. Version 1 carries the most, ten
+  Core deposits a vault transaction against five at version 0. Its execute
+  needs a heap frame above the default 32 KiB (40 KiB for ten deposits), so
+  send it with `heapSize: 256 * 1024` or Squads' `requestHeapFrame`. Version 0
+  batches run in the default heap, so any wallet or app executes them as they
+  are. When a member's wallet cannot sign version 1, build the batches again at
+  version 0.
+- Pulls get their nonce when built. Pass `unsentPulls`, the vault's pulls
+  proposed and not yet run, so each takes its own. Two pulls built with the
+  same nonce are never both paid. The later one is refused when it runs.
+- The price can move while the members approve. Pass `ahead`, the draws that
+  may land meanwhile (the pool's pace times the approval time), or a higher
+  `maxUnitPrice`, up to twice the live price. A pull over its maximum is
+  refused with nothing charged.
+- `feePayer`, the member who executes, keeps the network fee out of the
+  vault's SOL.
+- When the vault's USDC account cannot receive a refund, the refund opens a
+  new one. Pass the vault transaction's ephemeral signer as
+  `newPlayerUsdc`, since a vault cannot sign for a fresh keypair.
+
+Every proposal costs the member who creates it about 0.005 to 0.015 SOL in
+rent, which Squads returns only to a multisig with a rent collector. Programs
+that call VGacha by CPI are covered in the program's README.
 
 ## Priority fees
 
@@ -364,7 +415,8 @@ site passes both.
 - **`ahead`** is how many draws other pulls may land while the player signs,
   `aheadDraws(drawsPerMinute)` of the pool's recent pace (30 seconds of it,
   as a Poisson count's mean plus three standard deviations, at least
-  `AHEAD_DRAWS`, 5).
+  `AHEAD_DRAWS`, 5). A multisig's vault signs much later, so it passes more
+  ([Multisig vaults](#multisig-vaults)).
 
 ```ts
 const { config } = await fetchPool(rpc);
@@ -582,7 +634,7 @@ applies to every one of these instructions, is judged by the chain's clock
 |---|---|
 | `getFulfillFallbackInstructions` | Draws the oldest pull past its fallback slot by the fallback, from a slot hash nobody chose, and its sender gets the tip the pull set aside for it. No player depends on the pool's bot. The program fixes that slot when the pull is paid (its timeout at the chain's measured pace, within what SlotHashes holds) and keeps it in the request (`fallbackSlot`), and the builder returns `null` until the chain is past it. |
 | `getSettleInstructions` | Settles a drawn pull, so its collectibles become the player's and its depositors are paid. One instruction list per transaction, packed for the version sent at. A depositor whose USDC account is missing gets one (made by the program). One whose account cannot take a payment (frozen, or another owner's) has its earnings kept in its Owed account, so a settlement is never blocked and the settler pays only its fee. |
-| `getRefundPullInstructions` | Pays a drawn pull's player back what it paid in and was not charged, into a USDC account of the player's that can take it (`null` for anyone but the player while it has none). The pull closes once it is settled and paid back. |
+| `getRefundPullInstructions` | Pays a drawn pull's player back what it paid in and was not charged, into a USDC account of the player's that can take it (`null` for anyone but the player while it has none). When the player sends it and its account cannot receive, it opens a new one, at a fresh keypair or at `newPlayerUsdc` when given (a vault's ephemeral signer). The pull closes once it is settled and paid back. |
 | `getFinishWithdrawInstructions` | Completes a withdrawal (a collectible in the draw always leaves this way), once no draw is pending. |
 | `getStrandLeavingInstructions` | Sets aside a withdrawal that cannot complete (its issuer blocks the transfer, or its depositor made the delivery fail), which would hold back every pull (`ExitsFirst`). The collectible stays in custody as `Stuck` for its depositor, with its earnings paid. It is due once it has waited `STRAND_AFTER_SECS` (10 minutes) of the pool's running time (`strandDue`, which does not count time paused or frozen), with no draw pending, and the pool's keeper may do it at once. Send it after a failed finish. |
 | `getReloadParkedInstructions` | Puts a relisted collectible back into the draw once no draw is pending (pulls wait for it once it has waited a minute, `ParkedFirst`). One that cannot go back (its collection disallowed, frozen or taken by its issuer, its value out of bounds) is returned to its owner, and one valued under the resting line rests. It takes a freed slot first, or else the last page's never-used one. When every page is full and it will take a slot, the same transaction opens the next page (`add_page`), its rent fronted by the caller and repaid by the program from the pool's rent fund. One that will not take a slot opens none. |
@@ -619,8 +671,9 @@ confirmed signature status) and asks later reads, simulations and preflights
 for at least that slot (`minContextSlot`), asking again while a node is
 behind. With `backup`, a call the main endpoint cannot answer at all (down,
 rate-limited, a key it refuses, a node without the history, or a method it
-does not serve, as `isUnreachable` decides) goes to the backup. A refusal is
-an answer and never goes there. `classifyRpcError` gives the kind of a failed
+does not serve, as `isUnreachable` decides) goes to the backup, and so does,
+once, a call the main endpoint still answers from behind after every try. A
+refusal is an answer and never goes there. `classifyRpcError` gives the kind of a failed
 call (`"unreachable"`, `"behind"` or `"refused"`, an `RpcFailure`), read from
 its HTTP status and JSON-RPC code rather than its text.
 
@@ -672,8 +725,12 @@ your bundle only if you import them:
   `fetchUpgradeAuthority` the authority, and `fetchVerification` the source
   verification that authority recorded with OtterSec.
   `getUpgradeProposalInstructions`, `extensionNeeded` and
-  `getExtendProgramInstruction` build an upgrade. Multisig transactions are
-  version 0.
+  `getExtendProgramInstruction` build an upgrade.
+  `getVaultProposalInstructions` proposes any instructions through a
+  multisig's vault, and executes them too when the multisig allows it at once.
+  `getGuardianActionInstructions` builds, for a member of the guardian
+  multisig, a pause or a freeze that lands in one transaction. Multisig
+  transactions are version 0.
 
 ```ts
 import { describeChange, fetchPendingChanges, fetchUpgradeAuthority, fetchVerification } from "@vollectorid/vgacha-sdk/governance";
@@ -837,13 +894,13 @@ describes, instead of opening a public issue.
 | Events | `eventsFromLogs`, `decodeEvent` (a `PoolEvent`), `watchPoolEvents`, `transactionOf` |
 | Sending | `createSender` (a `Send`; version 1 by default, `version: 0` on request; limits measured as compute plus 10% and 5,000 units, `withHeadroom`, and account data plus 10% and 16 KiB, `withDataHeadroom`; subscription or polling confirmation within `timeoutMs`; `SendOptions`, `DEFAULT_SEND_TIMEOUT_MS`), `sendBatches`, `withHeadroom`, `withDataHeadroom`, `outgrewItsLimits`, `priorityFeeLamportsFor`, `computeUnitPriceFor` |
 | Priority fees | `recentPriorityFee` and `priorityFeeFromSamples` (`PriorityFeeOptions`, `PriorityFeeSample`, `MAX_FEE_ACCOUNTS`), `PriorityFeeEstimator` (`PriorityFeeContext`), `PriorityFeeChoice`, `contendedAccountsOf` (the pool's shared accounts a transaction writes, which `"auto"` reads the fee for), `writableAccountsOf`, `DEFAULT_MIN_PRIORITY_FEE`, `DEFAULT_MAX_PRIORITY_FEE`, `DEFAULT_FEE_ESCALATION` |
-| Transaction versions and sizes | `createVGachaTransactionMessage` (`MessageLimits`), `transactionVersionFor` (`WalletSigningFeature`), `withVersionFallback`, `isUserRejection`, `fitsInOneTransaction`, `transactionSizeOf`, `transactionSizeLimitOf`, `packInstructionGroups` (`PackShape`), `estimateComputeUnits`, `accountsLockedBy`; `TransactionVersionChoice`, `TransactionShape` (`{ version, addressLookupTables }`, the many-builders take it); `DEFAULT_TRANSACTION_VERSION`, `MAX_COMPUTE_UNITS`, `MAX_LOADED_DATA`, `MAX_TRANSACTION_ACCOUNTS`, `PACK_COMPUTE_BUDGET` |
+| Transaction versions and sizes | `createVGachaTransactionMessage` (`MessageLimits`), `transactionVersionFor` (`WalletSigningFeature`), `withVersionFallback`, `isUserRejection`, `fitsInOneTransaction`, `transactionSizeOf`, `transactionSizeLimitOf`, `packInstructionGroups` (`PackShape`), `estimateComputeUnits`, `accountsLockedBy`; `TransactionVersionChoice`, `TransactionShape` (`{ version, addressLookupTables, reserve }`, the many-builders take it), `TransactionReserve`, `SQUADS_VAULT_RESERVE`; `DEFAULT_TRANSACTION_VERSION`, `MAX_COMPUTE_UNITS`, `MAX_LOADED_DATA`, `MAX_TRANSACTION_ACCOUNTS`, `PACK_COMPUTE_BUDGET` |
 | RPC transport | `createMonotonicTransport` (a `MonotonicTransport`; `SlotFloor`), `raiseSlotFloor`, `isUnreachable`, `classifyRpcError` (an `RpcFailure`) |
 | Errors | `VGachaError` (its `code` is a `VGachaErrorCode`, one of `VGACHA_ERROR_CODES`), `isVGachaError`, `programErrorCode`, `explainError` (both take `ProgramErrorOptions`, which is `{ transactionMessage, programAddress }`), `explainErrorCode`, `isNetworkError`, `programErrorFrom`, `programErrorFromLogs`, `programErrorInfo` (a `ProgramErrorInfo`), `asTransactionFailure` |
 | Constants | `VGACHA_PROGRAM_ADDRESS` (the deployed program), `PositionStatus`, `RequestStatus`, `CollectibleKind`, `MAX_PULLS`, `MAX_CLAIM_BATCH`, `QUEUE_GRACE_SECS`, `EXIT_PRIORITY_SECS`, `STRAND_AFTER_SECS`, `FREEZE_SECS`, `FREEZE_OPEN_SECS`, `REPRICE_GRACE_SECS`, `REPRICE_HOLD_SECS`, `REPRICE_COOLDOWN_SECS`, `VALUE_BAND_SECS`, `VALUE_BAND_FACTOR`, `WEIGHT_SCALE`, `ACC_SCALE`, `PREMIUM_WEIGHT_CAP_VALUE`, `BPS`, `USDC_DECIMALS`, `MPL_CORE_PROGRAM_ADDRESS`, `TOKEN_METADATA_PROGRAM_ADDRESS`, `TOKEN_AUTH_RULES_PROGRAM_ADDRESS`, `SYSVAR_INSTRUCTIONS_ADDRESS` |
 | Generated | `getXInstruction(Async)`, `fetchX`, `findXPda`, `getXSize` (an account's size, `getPageSize` and `getRootSize` included), `getXEncoder` / `getXDecoder`, `X_DISCRIMINATOR`, `getXEventDecoder`, `VGACHA_ERROR__*`, `vgachaProgram()` (a Kit client plugin) |
 | `/prover` | `prove`, `vrfPublicKey` |
-| `/governance` | `fetchPendingChanges` (a `PendingChange`), `describeChange` (a `ChangeAction`), `fetchReleases` (a `ReleaseView`), `releaseView`, `findReleasePda`, `fetchUpgradeAuthority`, `fetchVerification` (a `Verification`; `VERIFY_API_URL`), `decodeMultisig`, `decodeProposal`, `decodeVaultTransaction` (its `addressTableLookups`; an instruction naming accounts from them is described as `opaque`, a loader Close as `close`, both `undocumented`), `decodeConfigTransaction`, `findMultisigVaultPda`, `binaryHash`, `extensionNeeded`, `getExtendProgramInstruction`, `MIN_EXTEND_BYTES`, `getUpgradeProposalInstructions`, `SQUADS_V4_PROGRAM_ADDRESS`, `BPF_LOADER_UPGRADEABLE_ADDRESS` |
+| `/governance` | `fetchPendingChanges` (a `PendingChange`), `describeChange` (a `ChangeAction`), `fetchReleases` (a `ReleaseView`), `releaseView`, `findReleasePda`, `fetchUpgradeAuthority`, `fetchVerification` (a `Verification`; `VERIFY_API_URL`), `decodeMultisig`, `decodeProposal`, `decodeVaultTransaction` (its `addressTableLookups`; an instruction naming accounts from them is described as `opaque`, a loader Close as `close`, both `undocumented`), `decodeConfigTransaction`, `findMultisigVaultPda`, `binaryHash`, `extensionNeeded`, `getExtendProgramInstruction`, `MIN_EXTEND_BYTES`, `getUpgradeProposalInstructions`, `getVaultProposalInstructions`, `SQUADS_INSTRUCTION_DISCRIMINATORS`, `getGuardianActionInstructions` (a `GuardianAction`), `SQUADS_V4_PROGRAM_ADDRESS`, `BPF_LOADER_UPGRADEABLE_ADDRESS` |
 
 Every function has its documentation in its type declarations.
 

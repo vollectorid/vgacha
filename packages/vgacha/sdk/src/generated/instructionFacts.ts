@@ -48,7 +48,7 @@ export const VGACHA_INSTRUCTION_FACTS: Readonly<Record<string, VGachaInstruction
   "e7af42b3ec2c675e": { name: "open_reprice_window", accounts: 2, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
   "fe717a1e7e471438": { name: "end_reprice_window", accounts: 2, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
   "3ec6d6c1d59f6cd2": { name: "claim", accounts: 8, contended: [5], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 3 },
-  "ef4cb0be7035b064": { name: "claim_many", accounts: 6, contended: [3], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 3 },
+  "ef4cb0be7035b064": { name: "claim_many", accounts: 6, contended: [3], pagesInRemaining: false, computeUnits: 30000, perExtraAccount: 5000, trace: 3 },
   "b712469c946da122": { name: "withdraw", accounts: 13, contended: [1, 2, 3, 8], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 8 },
   "e12b03951bb7f51b": { name: "finish_withdraw", accounts: 17, contended: [2, 3, 4, 9], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 15 },
   "2ff135e0557353ea": { name: "strand_leaving", accounts: 12, contended: [2, 3, 4, 7], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 6 },

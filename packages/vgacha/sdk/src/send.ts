@@ -73,11 +73,44 @@ export const transactionSizeLimitOf = (version: TransactionVersionChoice): numbe
 
 /** How a transaction is built, meaning its version and, for version 0, the lookup tables it may use. */
 export type TransactionShape = {
-  /** 1 (default) or 0. Squads and wallets that cannot sign version 1 (Ledger) take 0. */
+  /** 1 (default) or 0. Wallets that cannot sign version 1 (Ledger) take 0. */
   version?: TransactionVersionChoice;
   /** Address lookup tables to compress the message with, for version 0 only (version 1 has none). */
   addressLookupTables?: AddressesByLookupTableAddress;
+  /**
+   * What packing leaves free of each limit, for instructions that run inside
+   * another transaction rather than straight from the network, as a Squads
+   * vault transaction's do (SQUADS_VAULT_RESERVE).
+   */
+  reserve?: TransactionReserve;
 };
+
+/** Part of a transaction's limits to leave free. */
+export type TransactionReserve = {
+  /** Bytes of the size limit. */
+  bytes?: number;
+  /** Accounts of the 64 a transaction may lock. */
+  accounts?: number;
+  /** Compute units of PACK_COMPUTE_BUDGET. */
+  computeUnits?: number;
+  /** Entries of the instruction trace. */
+  trace?: number;
+};
+
+/**
+ * What a Squads v4 vault transaction needs beyond the instructions it
+ * carries, as measured through Squads' mainnet program. Its create, proposal
+ * and approval took up to 264 bytes more than `send` would give the
+ * instructions alone, at either version, and this keeps room for what a
+ * wallet adds. Its execute locks five more accounts (the multisig, the
+ * proposal, the vault transaction, the member and Squads), adds itself to the
+ * trace and spent up to 110,000 compute units of its own on a batch of ten
+ * deposits. Pass it as `reserve` when packing batches for a multisig's vault.
+ */
+export const SQUADS_VAULT_RESERVE: Readonly<Required<TransactionReserve>> = Object.freeze({ bytes: 300, accounts: 5, computeUnits: 150_000, trace: 1 });
+
+/** How much of a limit `shape` leaves free (never less than nothing). */
+const reserved = (shape: TransactionShape, limit: keyof TransactionReserve): number => Math.max(0, shape.reserve?.[limit] ?? 0);
 
 /** The limits and fee a message declares. */
 export type MessageLimits = {
@@ -196,19 +229,20 @@ export function transactionSizeOf(instructions: readonly Instruction[], feePayer
 /**
  * Whether these instructions fit in one transaction as `send` builds it
  * (priority fee and limits included) for the version given (1 by default):
- * within its size limit (4,096 or 1,232 bytes), at most 64 accounts, and
- * within PACK_COMPUTE_BUDGET by estimateComputeUnits. The many-builders pack
- * their batches with it.
+ * within its size limit (4,096 or 1,232 bytes), at most 64 accounts, within
+ * PACK_COMPUTE_BUDGET by estimateComputeUnits and within the instruction
+ * trace, each less what `reserve` leaves free. The many-builders pack their
+ * batches with it.
  */
 export function fitsInOneTransaction(instructions: readonly Instruction[], feePayer: TransactionSigner, shape: TransactionShape & { programAddress?: Address } = {}): boolean {
   const version = shape.version ?? DEFAULT_TRANSACTION_VERSION;
   // Compute budget instructions are added by the send (version 0) and lock their program.
   const extra = version === 0 && !instructions.some((ix) => ix.programAddress === COMPUTE_BUDGET_PROGRAM) ? 1 : 0;
-  if (accountsLockedBy(instructions, feePayer.address) + extra > MAX_TRANSACTION_ACCOUNTS) return false;
-  if (estimateComputeUnits(instructions, shape.programAddress) > PACK_COMPUTE_BUDGET) return false;
-  if (estimateInstructionTrace(instructions, shape.programAddress) > MAX_INSTRUCTION_TRACE - TRACE_RESERVED) return false;
+  if (accountsLockedBy(instructions, feePayer.address) + extra > MAX_TRANSACTION_ACCOUNTS - reserved(shape, "accounts")) return false;
+  if (estimateComputeUnits(instructions, shape.programAddress) > PACK_COMPUTE_BUDGET - reserved(shape, "computeUnits")) return false;
+  if (estimateInstructionTrace(instructions, shape.programAddress) > MAX_INSTRUCTION_TRACE - TRACE_RESERVED - reserved(shape, "trace")) return false;
   const size = transactionSizeOf(instructions, feePayer, shape);
-  return size != null && size <= transactionSizeLimitOf(version);
+  return size != null && size <= transactionSizeLimitOf(version) - reserved(shape, "bytes");
 }
 
 /** How a batch is sized, from the version and lookup tables it is sent with and the program its compute is estimated for. */
@@ -286,9 +320,9 @@ const KNOWN_COMPUTE: Record<string, number> = {
  * (a send measures the real figure), from the program's own measured runs,
  * by the table generated from the IDL. A pNFT moved through Token Metadata
  * (its accounts are in the instruction) counts 240,000, a draw (fulfill_pull,
- * fulfill_fallback) 170,000, reclaim_rent 10,000 and 2,500 a page, any other
- * of the pool's instructions 60,000, and another program's 200,000 unless
- * known.
+ * fulfill_fallback) 170,000, reclaim_rent 10,000 and 2,500 a page,
+ * claim_many 30,000 and 10,000 a position, any other of the pool's
+ * instructions 60,000, and another program's 200,000 unless known.
  */
 export function estimateComputeUnits(instructions: readonly Instruction[], programAddress: Address = VGACHA_PROGRAM_ADDRESS): number {
   let total = 0;

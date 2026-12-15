@@ -74,11 +74,13 @@ export function createAccountInstruction(payer: TransactionSigner, account: Tran
  * `payer`. It is for an owner whose associated account cannot receive
  * (frozen, or handed to another owner), since the program takes any account
  * of the owner's of the mint. The keypair signs (it is in the instructions).
+ * `account` stands in for the fresh keypair when the caller has its own signer
+ * for the new address (a Squads vault transaction's ephemeral signer).
  */
 export async function freshTokenAccountInstructions(args: {
-  payer: TransactionSigner; owner: Address; mint: Address; lamports: bigint;
+  payer: TransactionSigner; owner: Address; mint: Address; lamports: bigint; account?: TransactionSigner;
 }): Promise<{ account: TransactionSigner; instructions: Instruction[] }> {
-  const account = await generateKeyPairSigner();
+  const account = args.account ?? await generateKeyPairSigner();
   return {
     account,
     instructions: [

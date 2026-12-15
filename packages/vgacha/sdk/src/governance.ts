@@ -18,7 +18,9 @@ import {
 import { sha256 } from "@noble/hashes/sha2.js";
 import { BPF_LOADER_UPGRADEABLE_ADDRESS, fetchPoolAccounts, findProgramDataAddress } from "./accounts.js";
 import type { Config, Release } from "./generated/accounts/index.js";
-import { getRecordReleaseInstructionAsync } from "./generated/instructions/index.js";
+import { getGuardianFreezeInstructionAsync, getGuardianPauseInstructionAsync, getRecordReleaseInstructionAsync } from "./generated/instructions/index.js";
+import { findConfigPda } from "./generated/pdas/index.js";
+import { decodePoolConfig } from "./pool.js";
 import { VGACHA_PROGRAM_ADDRESS, parseVGachaInstruction } from "./generated/programs/index.js";
 import { poolInstructionName } from "./instructions.js";
 
@@ -172,6 +174,179 @@ async function proposalPda(multisig: Address, index: bigint) {
   return pda;
 }
 
+// ------------------------------------------------------------------ proposing and executing
+
+const instructionDiscriminator = (name: string) => sha256(utf8.encode(`global:${name}`) as Uint8Array).slice(0, 8);
+/** The Squads v4 instructions a proposal takes, by their Anchor discriminators. */
+export const SQUADS_INSTRUCTION_DISCRIMINATORS = {
+  vaultTransactionCreate: instructionDiscriminator("vault_transaction_create"),
+  proposalCreate: instructionDiscriminator("proposal_create"),
+  proposalApprove: instructionDiscriminator("proposal_approve"),
+  vaultTransactionExecute: instructionDiscriminator("vault_transaction_execute"),
+};
+const SQUADS_IX = SQUADS_INSTRUCTION_DISCRIMINATORS;
+const SYSTEM_PROGRAM = "11111111111111111111111111111111" as Address;
+const concat = (...parts: ArrayLike<number>[]) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+};
+const u32le = (n: number) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
+const u16le = (n: number) => { const b = new Uint8Array(2); new DataView(b.buffer).setUint16(0, n, true); return b; };
+const isSignerRole = (r: AccountRole) => r === AccountRole.READONLY_SIGNER || r === AccountRole.WRITABLE_SIGNER;
+const isWritableRole = (r: AccountRole) => r === AccountRole.WRITABLE || r === AccountRole.WRITABLE_SIGNER;
+
+/**
+ * `instructions` as the message a Squads vault transaction stores, compiled
+ * as Squads' SDK compiles it: the payer first, then each instruction's
+ * program and accounts in order, grouped as signers that write, signers that
+ * read, the rest that write and the rest that read, with no lookup tables.
+ * The vault pays and is the only signer they may name, because it signs when
+ * the multisig executes.
+ */
+function vaultMessage(vault: Address, instructions: readonly Instruction[]) {
+  const keys = new Map<Address, { signer: boolean; writable: boolean }>([[vault, { signer: true, writable: true }]]);
+  const meta = (a: Address) => {
+    let m = keys.get(a);
+    if (!m) { m = { signer: false, writable: false }; keys.set(a, m); }
+    return m;
+  };
+  for (const ix of instructions) {
+    meta(ix.programAddress);
+    for (const a of ix.accounts ?? []) {
+      const m = meta(a.address);
+      if (isSignerRole(a.role)) m.signer = true;
+      if (isWritableRole(a.role)) m.writable = true;
+    }
+  }
+  const all = [...keys.entries()];
+  const stray = all.find(([k, m]) => m.signer && k !== vault);
+  if (stray) throw new Error(`only the vault signs a vault transaction built here, not ${stray[0]}`);
+  const group = (signer: boolean, writable: boolean) => all.filter(([, m]) => m.signer === signer && m.writable === writable).map(([k]) => k);
+  const writableSigners = group(true, true), readonlySigners = group(true, false), writableOthers = group(false, true);
+  const accountKeys = [...writableSigners, ...readonlySigners, ...writableOthers, ...group(false, false)];
+  const numSigners = writableSigners.length + readonlySigners.length;
+  const index = (a: Address) => accountKeys.indexOf(a);
+  const bytes = concat(
+    [numSigners, writableSigners.length, writableOthers.length],
+    [accountKeys.length], ...accountKeys.map((k) => addrBytes.encode(k)),
+    [instructions.length],
+    ...instructions.flatMap((ix) => {
+      const accounts = (ix.accounts ?? []).map((a) => index(a.address));
+      const data = ix.data ?? new Uint8Array();
+      return [[index(ix.programAddress)], [accounts.length], accounts, u16le(data.length), data];
+    }),
+    [0], // no address table lookups
+  );
+  // What the execute instruction passes on, in the message's order. The vault is never a signer there: it is a PDA.
+  const writableAt = (i: number) => (i < numSigners ? i < writableSigners.length : i - numSigners < writableOthers.length);
+  const executeAccounts = accountKeys.map((address, i) => ({ address, role: writableAt(i) ? AccountRole.WRITABLE : AccountRole.READONLY }));
+  return { bytes, executeAccounts };
+}
+
+/**
+ * The instructions that make `instructions` a proposal of `multisig` (vault
+ * index 0) at `transactionIndex` (the multisig's transaction index plus
+ * one), all signed by `member`, who also pays both accounts' rent. They
+ * create the vault transaction and the proposal, then add the member's
+ * approval. With `execute` they also run it in the same transaction, which
+ * works only where one approval meets the threshold and there is no time
+ * lock (a guardian multisig: 1 of 2, no lock). Elsewhere leave `execute`
+ * off and the proposal waits for the other members.
+ */
+export async function getVaultProposalInstructions(args: {
+  multisig: Address; member: Address; transactionIndex: bigint; instructions: readonly Instruction[]; execute?: boolean;
+}): Promise<{ instructions: Instruction[]; vault: Address; transaction: Address; proposal: Address }> {
+  const { multisig, member, transactionIndex, execute = false } = args;
+  const vault = await findMultisigVaultPda(multisig, 0);
+  const transaction = await transactionPda(multisig, transactionIndex);
+  const proposal = await proposalPda(multisig, transactionIndex);
+  const message = vaultMessage(vault, args.instructions);
+  const create: Instruction = {
+    programAddress: SQUADS_V4_PROGRAM_ADDRESS,
+    accounts: [
+      { address: multisig, role: AccountRole.WRITABLE }, { address: transaction, role: AccountRole.WRITABLE },
+      { address: member, role: AccountRole.READONLY_SIGNER }, { address: member, role: AccountRole.WRITABLE_SIGNER },
+      { address: SYSTEM_PROGRAM, role: AccountRole.READONLY },
+    ],
+    // Vault index 0, no ephemeral signers, the message, no memo.
+    data: concat(SQUADS_IX.vaultTransactionCreate, [0, 0], u32le(message.bytes.length), message.bytes, [0]),
+  };
+  const propose: Instruction = {
+    programAddress: SQUADS_V4_PROGRAM_ADDRESS,
+    accounts: [
+      { address: multisig, role: AccountRole.READONLY }, { address: proposal, role: AccountRole.WRITABLE },
+      { address: member, role: AccountRole.READONLY_SIGNER }, { address: member, role: AccountRole.WRITABLE_SIGNER },
+      { address: SYSTEM_PROGRAM, role: AccountRole.READONLY },
+    ],
+    // Not a draft: open for votes at once.
+    data: concat(SQUADS_IX.proposalCreate, u64(transactionIndex), [0]),
+  };
+  const approve: Instruction = {
+    programAddress: SQUADS_V4_PROGRAM_ADDRESS,
+    accounts: [{ address: multisig, role: AccountRole.READONLY }, { address: member, role: AccountRole.WRITABLE_SIGNER }, { address: proposal, role: AccountRole.WRITABLE }],
+    data: concat(SQUADS_IX.proposalApprove, [0]),
+  };
+  const out = [create, propose, approve];
+  if (execute) {
+    out.push({
+      programAddress: SQUADS_V4_PROGRAM_ADDRESS,
+      accounts: [
+        { address: multisig, role: AccountRole.READONLY }, { address: proposal, role: AccountRole.WRITABLE },
+        { address: transaction, role: AccountRole.READONLY }, { address: member, role: AccountRole.READONLY_SIGNER },
+        ...message.executeAccounts,
+      ],
+      data: SQUADS_IX.vaultTransactionExecute,
+    });
+  }
+  return { instructions: out, vault, transaction, proposal };
+}
+
+/** Squads v4 member permissions: propose (initiate), vote and execute. */
+const PERMISSIONS_ALL = 1 | 2 | 4;
+
+/** What the guardian can do: pause the pool, or freeze it (up to 10 days). */
+export type GuardianAction = "pause" | "freeze";
+
+/**
+ * Pause the pool, or freeze it, through the guardian multisig, in one
+ * transaction `member` signs: the proposal, its approval and its execution.
+ * It checks first that the multisig's vault is the guardian the pool names,
+ * that one approval executes at once (threshold 1, no time lock) and that
+ * `member` may propose, vote and execute; it throws otherwise. The member
+ * pays the fee and the rent of the proposal's two accounts (a few
+ * thousandths of a SOL).
+ */
+export async function getGuardianActionInstructions(args: {
+  rpc: Rpc<GetAccountInfoApi>; multisig: Address; member: Address; action: GuardianAction; programAddress?: Address;
+}): Promise<{ instructions: Instruction[]; transactionIndex: bigint; vault: Address }> {
+  const { rpc, multisig, member, action, programAddress = VGACHA_PROGRAM_ADDRESS } = args;
+  const read = async (a: Address) => {
+    const { value } = await rpc.getAccountInfo(a, { encoding: "base64", commitment: "confirmed" }).send();
+    return value ? new Uint8Array(getBase64Encoder().encode((value.data as unknown as [string, string])[0])) : null;
+  };
+  const [msData, configData] = await Promise.all([read(multisig), findConfigPda({ programAddress }).then(([pda]) => read(pda))]);
+  if (!msData) throw new Error(`no multisig at ${multisig}`);
+  if (!configData) throw new Error("the pool is not initialized");
+  const ms = decodeMultisig(msData);
+  const vault = await findMultisigVaultPda(multisig, 0);
+  const guardian = decodePoolConfig(configData).guardian;
+  if (guardian !== vault) throw new Error(`this multisig's vault (${vault}) is not the pool's guardian (${guardian === NO_KEY ? "none set" : guardian})`);
+  if (ms.threshold !== 1 || ms.timeLock !== 0) throw new Error(`the guardian multisig needs ${ms.threshold} approvals and waits ${ms.timeLock} s, so it cannot act in one transaction`);
+  const me = ms.members.find((m) => m.key === member);
+  if (!me) throw new Error(`${member} is not a member of the guardian multisig`);
+  if ((me.permissions & PERMISSIONS_ALL) !== PERMISSIONS_ALL) throw new Error(`${member} may not propose, approve and execute in the guardian multisig`);
+  const signer = createNoopSigner(vault);
+  const inner = action === "pause"
+    ? await getGuardianPauseInstructionAsync({ guardian: signer }, { programAddress })
+    : await getGuardianFreezeInstructionAsync({ guardian: signer }, { programAddress });
+  const plainInner: Instruction = { ...inner, accounts: inner.accounts.map((a) => ({ address: a.address, role: a.role })) };
+  const transactionIndex = ms.transactionIndex + 1n;
+  const { instructions } = await getVaultProposalInstructions({ multisig, member, transactionIndex, instructions: [plainInner], execute: true });
+  return { instructions, transactionIndex, vault };
+}
+
 // ------------------------------------------------------------------ releases
 
 const hex = (b: Uint8Array | ArrayLike<number>) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
@@ -234,7 +409,7 @@ export const VERIFY_API_URL = "https://verify.osec.io";
 export type Verification = {
   /** Verified, and the hash of the code on chain is the hash of the code built from the source. */
   verified: boolean;
-  /** The repository the record names, or null. */
+  /** The repository the record names, without the commit OtterSec appends to it (`/tree/<commit>`), or null. */
   repo: string | null;
   /** The commit (hex, 7 to 40 digits) the record names, or null. */
   commit: string | null;
@@ -270,7 +445,7 @@ export async function fetchVerification(
     if (!own) return null;
     return {
       verified: !!own.is_verified && own.on_chain_hash === own.executable_hash,
-      repo: typeof own.repo_url === "string" ? own.repo_url : null,
+      repo: typeof own.repo_url === "string" ? own.repo_url.replace(/\/tree\/[0-9a-f]{7,40}\/?$/i, "").replace(/\/+$/, "") : null,
       commit: typeof own.commit === "string" && /^[0-9a-f]{7,40}$/.test(own.commit) ? own.commit : null,
       onChainHash: typeof own.on_chain_hash === "string" ? own.on_chain_hash : null,
       checkedAt: typeof own.last_verified_at === "string" ? own.last_verified_at : null,

@@ -40,7 +40,9 @@ explained in full in [README.md](README.md).
   transaction.
 - A signer that only signs and sends (Wallet Standard
   `solana:signAndSendTransaction`) works with `send`, confirmed by polling.
-- Squads multisig transactions stay version 0.
+- For a Squads vault, pack batches with `reserve: SQUADS_VAULT_RESERVE` at
+  the version the members sign (version 1 executes need a heap frame), and
+  pass `unsentPulls` when pulls wait for approval (README, Multisig vaults).
 
 ## Pull flow
 
@@ -95,8 +97,9 @@ verifyPull(pull, key).valid;                          // what was proven; see ch
 ## Reads
 
 - Wrap the RPC transport with `createMonotonicTransport(transport, { backup })`
-  so reads never go back in time and an unreachable endpoint falls back to
-  the backup (refusals are not retried there).
+  so reads never go back in time, and an unreachable endpoint, or one still
+  behind after every try, falls back to the backup (refusals are not retried
+  there).
 - For an RPC with a paged program-accounts extension, register a reader once
   at start-up with `useProgramAccountsReader`. Every scan tries it first and
   falls back to getProgramAccounts when it returns null.
