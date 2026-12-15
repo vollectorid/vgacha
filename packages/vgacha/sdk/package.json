@@ -82,7 +82,7 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
-    "@biomejs/biome": "2.6.6",
+    "@biomejs/biome": "2.6.9",
     "@codama/nodes-from-anchor": "1.5.6",
     "@codama/renderers-js": "2.9.0",
     "@collectorcrypt/ecvrf": "0.1.1",
