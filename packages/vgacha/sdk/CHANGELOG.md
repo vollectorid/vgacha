@@ -3,6 +3,17 @@
 Each version names the release of the VGacha program it is generated from
 and works with.
 
+## 1.2.0
+
+For the program's v1.0.0, its IDL unchanged.
+
+- `WALLET_RESERVE` is the room a person's wallet may need as it signs a
+  batch, for guard instructions it adds: 200 bytes, two accounts, 20,000
+  compute units and one entry of the trace. Pass it as `reserve` to the
+  many-builders. Batches at version 1 stay as they are, and at version 0 the
+  pool's lookup table keeps two pNFT deposits a transaction with that room
+  left.
+
 ## 1.1.0
 
 For the program's v1.0.0, its IDL unchanged.

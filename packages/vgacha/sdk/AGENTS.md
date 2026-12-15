@@ -40,6 +40,9 @@ explained in full in [README.md](README.md).
   transaction.
 - A signer that only signs and sends (Wallet Standard
   `solana:signAndSendTransaction`) works with `send`, confirmed by polling.
+- For batches a person's wallet signs, pack with `reserve: WALLET_RESERVE`,
+  and at version 0 with the pool's lookup table, so the wallet keeps room for
+  what it adds as it signs.
 - For a Squads vault, pack batches with `reserve: SQUADS_VAULT_RESERVE` at
   the version the members sign (version 1 executes need a heap frame), and
   pass `unsentPulls` when pulls wait for approval (README, Multisig vaults).

@@ -3,10 +3,11 @@
 // collectible once, skipping what the program would refuse, and reading
 // their accounts in batches rather than one by one.
 import { describe, expect, it } from "vitest";
-import { generateKeyPairSigner, getBase58Encoder, getBase64Encoder } from "@solana/kit";
+import { type Address, generateKeyPairSigner, getBase58Encoder, getBase64Encoder } from "@solana/kit";
 import {
-  ACCOUNT_OFFSETS, findAllowedPda, findPositionPda, getClaimManyInstructions, getDepositManyInstructions, getSettleInstructions, getWithdrawInstructions,
-  getWithdrawManyInstructions, MAX_CLAIM_BATCH, metadataAddress, PositionStatus, RequestStatus, TOKEN_METADATA_PROGRAM_ADDRESS, tokenAccountOf, VGACHA_PROGRAM_ADDRESS,
+  ACCOUNT_OFFSETS, accountsLockedBy, estimateComputeUnits, estimateInstructionTrace, findAllowedPda, findPositionPda, getClaimManyInstructions, getDepositManyInstructions, getSettleInstructions, getWithdrawInstructions,
+  getWithdrawManyInstructions, MAX_CLAIM_BATCH, metadataAddress, PositionStatus, RequestStatus, TOKEN_METADATA_PROGRAM_ADDRESS, tokenAccountOf, transactionSizeOf,
+  VGACHA_PROGRAM_ADDRESS, WALLET_RESERVE,
 } from "../src/index.js";
 import { expectSendable, VERSIONS } from "./helpers.js";
 import {
@@ -169,6 +170,54 @@ describe.each(VERSIONS)("depositing and withdrawing many collectibles, at versio
     const withdraw = ixs.find((ix) => ix.programAddress === VGACHA_PROGRAM_ADDRESS)!;
     expect(withdraw.accounts!.some((a) => a.address === TOKEN_METADATA_PROGRAM_ADDRESS)).toBe(false);
     await expect(getWithdrawInstructions({ rpc, owner, asset: held! })).rejects.toMatchObject({ code: "MISSING_ACCOUNT" });
+  });
+});
+
+describe("batches a person's wallet signs", () => {
+  /** Thirty Core collectibles of one wallet, in an allowed collection. */
+  async function thirtyCore() {
+    const owner = await generateKeyPairSigner();
+    const collection = await freshAddress();
+    const accounts = await poolWith({});
+    accounts.set((await findAllowedPda({ collection }))[0], { owner: VGACHA_PROGRAM_ADDRESS, data: new Uint8Array(8) });
+    const assets = await Promise.all(Array.from({ length: 30 }, freshAddress));
+    for (const asset of assets) accounts.set(asset, coreAsset(owner.address, collection));
+    return { owner, assets, rpc: fakeAccountsRpc(accounts) };
+  }
+  /** Each limit with the wallet's room kept: size, accounts (version 0 adds the Compute Budget program), compute and trace. */
+  const leavesRoom = (ixs: Parameters<typeof accountsLockedBy>[0], payer: Awaited<ReturnType<typeof generateKeyPairSigner>>, shape: Parameters<typeof transactionSizeOf>[2] & { version: 0 | 1 }) => {
+    expect(transactionSizeOf(ixs, payer, shape)! + WALLET_RESERVE.bytes).toBeLessThanOrEqual(shape.version === 1 ? 4096 : 1232);
+    expect(accountsLockedBy(ixs, payer.address) + (shape.version === 0 ? 1 : 0) + WALLET_RESERVE.accounts).toBeLessThanOrEqual(64);
+    expect(estimateComputeUnits(ixs) + WALLET_RESERVE.computeUnits).toBeLessThanOrEqual(1_200_000);
+    expect(estimateInstructionTrace(ixs) + WALLET_RESERVE.trace).toBeLessThanOrEqual(61);
+  };
+
+  it("keep the wallet's room, and stay as they are at version 1", async () => {
+    const { owner, assets, rpc } = await thirtyCore();
+    expect(Object.isFrozen(WALLET_RESERVE)).toBe(true);
+    for (const version of VERSIONS) {
+      const plain = await getDepositManyInstructions({ rpc, depositor: owner, assets, version });
+      const kept = await getDepositManyInstructions({ rpc, depositor: owner, assets, version, reserve: WALLET_RESERVE });
+      expect(kept.transactions.flat()).toHaveLength(plain.transactions.flat().length);
+      // At version 1 the trace bounds them, ten a transaction either way; at version 0 size does, so the room costs batches.
+      if (version === 1) expect(kept.transactions.length).toBe(plain.transactions.length);
+      else expect(kept.transactions.length).toBeGreaterThan(plain.transactions.length);
+      for (const ixs of kept.transactions) leavesRoom(ixs, owner, { version });
+    }
+  });
+
+  it("carry more at version 0 with a lookup table of the pool's accounts, the room still kept", async () => {
+    const { owner, assets, rpc } = await thirtyCore();
+    const without = await getDepositManyInstructions({ rpc, depositor: owner, assets, version: 0, reserve: WALLET_RESERVE });
+    // A table of every account the deposits share: all they name but the collectibles and the wallet.
+    const own = new Set<string>([...assets, owner.address]);
+    const shared = [...new Set(without.transactions.flat().flatMap((ix) => [ix.programAddress, ...(ix.accounts ?? []).map((a) => a.address)]))].filter((a) => !own.has(a));
+    const addressLookupTables = { [await freshAddress()]: shared as Address[] };
+    const shape = { version: 0 as const, addressLookupTables };
+    const withTable = await getDepositManyInstructions({ rpc, depositor: owner, assets, ...shape, reserve: WALLET_RESERVE });
+    expect(withTable.transactions.flat()).toHaveLength(without.transactions.flat().length);
+    expect(withTable.transactions.length).toBeLessThan(without.transactions.length);
+    for (const ixs of withTable.transactions) leavesRoom(ixs, owner, shape);
   });
 });
 

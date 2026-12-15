@@ -1,6 +1,6 @@
 {
   "name": "@vollectorid/vgacha-sdk",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "TypeScript SDK for VGacha on Solana: typed instructions and accounts generated from its IDL, and helpers to read the pool, pull, verify a draw, deposit, withdraw and claim.",
   "license": "MIT",
   "type": "module",

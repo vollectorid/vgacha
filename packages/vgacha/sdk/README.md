@@ -157,6 +157,17 @@ const { transactions } = await getClaimManyInstructions({ rpc, owner, assets, ve
 for (const ixs of transactions) await send(ixs, owner, { version: 0 });
 ```
 
+When a person's wallet signs the batches, pass `reserve: WALLET_RESERVE`. It
+leaves room for what the wallet may add as it signs, such as guard
+instructions, so the wallet can simulate the transaction without warning. At
+version 1 the batches stay as they are. At version 0 pass the pool's lookup
+table as well, or size splits the batches further (two pNFT deposits take
+1,204 bytes without it and 897 with it).
+
+```ts
+const { transactions } = await getDepositManyInstructions({ rpc, depositor, assets, version: 0, addressLookupTables, reserve: WALLET_RESERVE });
+```
+
 ### Your own sending code
 
 `createVGachaTransactionMessage` builds a message exactly as `send` does, and
@@ -894,7 +905,7 @@ describes, instead of opening a public issue.
 | Events | `eventsFromLogs`, `decodeEvent` (a `PoolEvent`), `watchPoolEvents`, `transactionOf` |
 | Sending | `createSender` (a `Send`; version 1 by default, `version: 0` on request; limits measured as compute plus 10% and 5,000 units, `withHeadroom`, and account data plus 10% and 16 KiB, `withDataHeadroom`; subscription or polling confirmation within `timeoutMs`; `SendOptions`, `DEFAULT_SEND_TIMEOUT_MS`), `sendBatches`, `withHeadroom`, `withDataHeadroom`, `outgrewItsLimits`, `priorityFeeLamportsFor`, `computeUnitPriceFor` |
 | Priority fees | `recentPriorityFee` and `priorityFeeFromSamples` (`PriorityFeeOptions`, `PriorityFeeSample`, `MAX_FEE_ACCOUNTS`), `PriorityFeeEstimator` (`PriorityFeeContext`), `PriorityFeeChoice`, `contendedAccountsOf` (the pool's shared accounts a transaction writes, which `"auto"` reads the fee for), `writableAccountsOf`, `DEFAULT_MIN_PRIORITY_FEE`, `DEFAULT_MAX_PRIORITY_FEE`, `DEFAULT_FEE_ESCALATION` |
-| Transaction versions and sizes | `createVGachaTransactionMessage` (`MessageLimits`), `transactionVersionFor` (`WalletSigningFeature`), `withVersionFallback`, `isUserRejection`, `fitsInOneTransaction`, `transactionSizeOf`, `transactionSizeLimitOf`, `packInstructionGroups` (`PackShape`), `estimateComputeUnits`, `accountsLockedBy`; `TransactionVersionChoice`, `TransactionShape` (`{ version, addressLookupTables, reserve }`, the many-builders take it), `TransactionReserve`, `SQUADS_VAULT_RESERVE`; `DEFAULT_TRANSACTION_VERSION`, `MAX_COMPUTE_UNITS`, `MAX_LOADED_DATA`, `MAX_TRANSACTION_ACCOUNTS`, `PACK_COMPUTE_BUDGET` |
+| Transaction versions and sizes | `createVGachaTransactionMessage` (`MessageLimits`), `transactionVersionFor` (`WalletSigningFeature`), `withVersionFallback`, `isUserRejection`, `fitsInOneTransaction`, `transactionSizeOf`, `transactionSizeLimitOf`, `packInstructionGroups` (`PackShape`), `estimateComputeUnits`, `accountsLockedBy`; `TransactionVersionChoice`, `TransactionShape` (`{ version, addressLookupTables, reserve }`, the many-builders take it), `TransactionReserve`, `WALLET_RESERVE`, `SQUADS_VAULT_RESERVE`; `DEFAULT_TRANSACTION_VERSION`, `MAX_COMPUTE_UNITS`, `MAX_LOADED_DATA`, `MAX_TRANSACTION_ACCOUNTS`, `PACK_COMPUTE_BUDGET` |
 | RPC transport | `createMonotonicTransport` (a `MonotonicTransport`; `SlotFloor`), `raiseSlotFloor`, `isUnreachable`, `classifyRpcError` (an `RpcFailure`) |
 | Errors | `VGachaError` (its `code` is a `VGachaErrorCode`, one of `VGACHA_ERROR_CODES`), `isVGachaError`, `programErrorCode`, `explainError` (both take `ProgramErrorOptions`, which is `{ transactionMessage, programAddress }`), `explainErrorCode`, `isNetworkError`, `programErrorFrom`, `programErrorFromLogs`, `programErrorInfo` (a `ProgramErrorInfo`), `asTransactionFailure` |
 | Constants | `VGACHA_PROGRAM_ADDRESS` (the deployed program), `PositionStatus`, `RequestStatus`, `CollectibleKind`, `MAX_PULLS`, `MAX_CLAIM_BATCH`, `QUEUE_GRACE_SECS`, `EXIT_PRIORITY_SECS`, `STRAND_AFTER_SECS`, `FREEZE_SECS`, `FREEZE_OPEN_SECS`, `REPRICE_GRACE_SECS`, `REPRICE_HOLD_SECS`, `REPRICE_COOLDOWN_SECS`, `VALUE_BAND_SECS`, `VALUE_BAND_FACTOR`, `WEIGHT_SCALE`, `ACC_SCALE`, `PREMIUM_WEIGHT_CAP_VALUE`, `BPS`, `USDC_DECIMALS`, `MPL_CORE_PROGRAM_ADDRESS`, `TOKEN_METADATA_PROGRAM_ADDRESS`, `TOKEN_AUTH_RULES_PROGRAM_ADDRESS`, `SYSVAR_INSTRUCTIONS_ADDRESS` |

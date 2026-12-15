@@ -78,9 +78,10 @@ export type TransactionShape = {
   /** Address lookup tables to compress the message with, for version 0 only (version 1 has none). */
   addressLookupTables?: AddressesByLookupTableAddress;
   /**
-   * What packing leaves free of each limit, for instructions that run inside
-   * another transaction rather than straight from the network, as a Squads
-   * vault transaction's do (SQUADS_VAULT_RESERVE).
+   * What packing leaves free of each limit: for what a wallet adds as it
+   * signs (WALLET_RESERVE), or for instructions that run inside another
+   * transaction rather than straight from the network, as a Squads vault
+   * transaction's do (SQUADS_VAULT_RESERVE).
    */
   reserve?: TransactionReserve;
 };
@@ -108,6 +109,18 @@ export type TransactionReserve = {
  * deposits. Pass it as `reserve` when packing batches for a multisig's vault.
  */
 export const SQUADS_VAULT_RESERVE: Readonly<Required<TransactionReserve>> = Object.freeze({ bytes: 300, accounts: 5, computeUnits: 150_000, trace: 1 });
+
+/**
+ * Room for what a wallet may add to a transaction as it signs, such as the
+ * guard instructions some wallets append to assert what the transaction may
+ * change. A wallet that finds no room may warn the person or fail to
+ * simulate it. Pass it as `reserve` when packing batches a person's wallet
+ * signs. At version 1 the batches stay as they are (ten Core deposits, two
+ * pNFTs). At version 0 it costs most without a lookup table, where size
+ * bounds a batch: two pNFT deposits take 1,204 bytes there and 897 with the
+ * pool's table, so they go one a transaction without it and two with it.
+ */
+export const WALLET_RESERVE: Readonly<Required<TransactionReserve>> = Object.freeze({ bytes: 200, accounts: 2, computeUnits: 20_000, trace: 1 });
 
 /** How much of a limit `shape` leaves free (never less than nothing). */
 const reserved = (shape: TransactionShape, limit: keyof TransactionReserve): number => Math.max(0, shape.reserve?.[limit] ?? 0);
