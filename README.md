@@ -23,9 +23,9 @@ is [`@vollectorid/vgacha-sdk`](packages/vgacha/sdk/README.md) on npm.
 
 | Account | Address |
 |---|---|
-| Upgrade authority | the code multisig's vault, 2 of 2, 7-day time lock: _created after this version was published: listed here from the next release_ (until then, the program's Explorer page shows its upgrade authority) |
-| Settings (admin) multisig | _created after this version was published: listed here from the next release_ (until then, the Config account names the admin) |
-| Guardian multisig | _created after this version was published: listed here from the next release_ (until then, the Config account names the guardian) |
+| Upgrade authority | [`FVfh9Yfx6CdV4ziqJjiHo6yM1seDz7M6xoGgFGQxHopF`](https://explorer.solana.com/address/FVfh9Yfx6CdV4ziqJjiHo6yM1seDz7M6xoGgFGQxHopF), the vault of the code multisig [`997cZhhaTzJoR4FPRVpk6j11xmjmD71pzFs5sHUJXdDK`](https://explorer.solana.com/address/997cZhhaTzJoR4FPRVpk6j11xmjmD71pzFs5sHUJXdDK) ([Squads](https://app.squads.so/squads/997cZhhaTzJoR4FPRVpk6j11xmjmD71pzFs5sHUJXdDK/home)): 2 of 2, 7-day time lock |
+| Settings (admin) multisig | [`843VbXZcfYk6GVkUrD5NbpJm1gPpnExjF7m9uav5mYEF`](https://explorer.solana.com/address/843VbXZcfYk6GVkUrD5NbpJm1gPpnExjF7m9uav5mYEF) ([Squads](https://app.squads.so/squads/843VbXZcfYk6GVkUrD5NbpJm1gPpnExjF7m9uav5mYEF/home)), vault [`BvnBHp7FZryMzL5gULGGAAX1umQXWXLY2iHi74eahAtz`](https://explorer.solana.com/address/BvnBHp7FZryMzL5gULGGAAX1umQXWXLY2iHi74eahAtz): the pool's admin, 2 of 2, 48-hour time lock |
+| Guardian multisig | [`DT77kfzCyLpEjJa9vcoJcVAB63kMozQWnXwsERYPAXvc`](https://explorer.solana.com/address/DT77kfzCyLpEjJa9vcoJcVAB63kMozQWnXwsERYPAXvc) ([Squads](https://app.squads.so/squads/DT77kfzCyLpEjJa9vcoJcVAB63kMozQWnXwsERYPAXvc/home)), vault [`CBzReYTcAy2uSAFHvtgpuKE5vXdKuF542GBXFgWBbjKd`](https://explorer.solana.com/address/CBzReYTcAy2uSAFHvtgpuKE5vXdKuF542GBXFgWBbjKd): the pool's guardian, 1 of 2, no time lock (pause, or freeze for at most 10 days) |
 | Config | [`3Q4jBAto9Tc7nqpAUqqwDHUQuxFVrUyM3AayQcSq6czc`](https://explorer.solana.com/address/3Q4jBAto9Tc7nqpAUqqwDHUQuxFVrUyM3AayQcSq6czc): the pool's settings and state (PDA `["config"]`) |
 | Vault | [`5jZVc3ZNvRznr4NT3o9MUMYpVkpb22Rpm9deFB8kR49e`](https://explorer.solana.com/address/5jZVc3ZNvRznr4NT3o9MUMYpVkpb22Rpm9deFB8kR49e): the pool's USDC (PDA `["vault"]`) |
 | Rent fund | [`DpBzpgThwfsyzq8jqv5aibzDDmv2MJNJfdkgXk4jCu5R`](https://explorer.solana.com/address/DpBzpgThwfsyzq8jqv5aibzDDmv2MJNJfdkgXk4jCu5R): the SOL the pool pays its accounts' rent from (PDA `["rent_fund"]`) |
