@@ -77,6 +77,7 @@ import {
   getEndRepriceWindowInstructionAsync,
   getEvictBlockedInstructionAsync,
   getFinishWithdrawInstructionAsync,
+  getFulfillBeaconInstructionAsync,
   getFulfillFallbackInstructionAsync,
   getFulfillPullInstructionAsync,
   getGrowAccountInstruction,
@@ -117,6 +118,7 @@ import {
   parseEndRepriceWindowInstruction,
   parseEvictBlockedInstruction,
   parseFinishWithdrawInstruction,
+  parseFulfillBeaconInstruction,
   parseFulfillFallbackInstruction,
   parseFulfillPullInstruction,
   parseGrowAccountInstruction,
@@ -157,6 +159,7 @@ import {
   type EndRepriceWindowAsyncInput,
   type EvictBlockedAsyncInput,
   type FinishWithdrawAsyncInput,
+  type FulfillBeaconAsyncInput,
   type FulfillFallbackAsyncInput,
   type FulfillPullAsyncInput,
   type GrowAccountInput,
@@ -177,6 +180,7 @@ import {
   type ParsedEndRepriceWindowInstruction,
   type ParsedEvictBlockedInstruction,
   type ParsedFinishWithdrawInstruction,
+  type ParsedFulfillBeaconInstruction,
   type ParsedFulfillFallbackInstruction,
   type ParsedFulfillPullInstruction,
   type ParsedGrowAccountInstruction,
@@ -401,22 +405,23 @@ export const VGachaEvent = {
   21: "PoolPaused",
   22: "PullCharged",
   23: "PullDrawn",
-  24: "PullDrawnFallback",
-  25: "PullRefunded",
-  26: "PullRequested",
-  27: "PullSeeded",
-  28: "ReleaseRecorded",
-  29: "Relisted",
-  30: "Reloaded",
-  31: "RentReclaimed",
-  32: "RepriceWindowEnded",
-  33: "RepriceWindowOpened",
-  34: "Rested",
-  35: "Stranded",
-  36: "ValueSet",
-  37: "VrfKeyChanged",
-  38: "WithdrawRequested",
-  39: "Withdrawn",
+  24: "PullDrawnBeacon",
+  25: "PullDrawnFallback",
+  26: "PullRefunded",
+  27: "PullRequested",
+  28: "PullSeeded",
+  29: "ReleaseRecorded",
+  30: "Relisted",
+  31: "Reloaded",
+  32: "RentReclaimed",
+  33: "RepriceWindowEnded",
+  34: "RepriceWindowOpened",
+  35: "Rested",
+  36: "Stranded",
+  37: "ValueSet",
+  38: "VrfKeyChanged",
+  39: "WithdrawRequested",
+  40: "Withdrawn",
   AccountGrown: 0,
   AdminChanged: 1,
   AdminProposed: 2,
@@ -441,22 +446,23 @@ export const VGachaEvent = {
   PoolPaused: 21,
   PullCharged: 22,
   PullDrawn: 23,
-  PullDrawnFallback: 24,
-  PullRefunded: 25,
-  PullRequested: 26,
-  PullSeeded: 27,
-  ReleaseRecorded: 28,
-  Relisted: 29,
-  Reloaded: 30,
-  RentReclaimed: 31,
-  RepriceWindowEnded: 32,
-  RepriceWindowOpened: 33,
-  Rested: 34,
-  Stranded: 35,
-  ValueSet: 36,
-  VrfKeyChanged: 37,
-  WithdrawRequested: 38,
-  Withdrawn: 39,
+  PullDrawnBeacon: 24,
+  PullDrawnFallback: 25,
+  PullRefunded: 26,
+  PullRequested: 27,
+  PullSeeded: 28,
+  ReleaseRecorded: 29,
+  Relisted: 30,
+  Reloaded: 31,
+  RentReclaimed: 32,
+  RepriceWindowEnded: 33,
+  RepriceWindowOpened: 34,
+  Rested: 35,
+  Stranded: 36,
+  ValueSet: 37,
+  VrfKeyChanged: 38,
+  WithdrawRequested: 39,
+  Withdrawn: 40,
 } as const;
 
 export type VGachaEvent = (typeof VGachaEvent)[Exclude<
@@ -736,6 +742,17 @@ export function identifyVGachaEvent(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([38, 166, 10, 39, 42, 174, 87, 241]),
+      ),
+      0,
+    )
+  ) {
+    return VGachaEvent.PullDrawnBeacon;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([68, 17, 158, 67, 212, 171, 164, 28]),
       ),
       0,
@@ -950,10 +967,11 @@ export const VGachaInstruction = {
   33: "StrandParked",
   34: "RequestPull",
   35: "FulfillPull",
-  36: "FulfillFallback",
-  37: "Settle",
-  38: "RefundPull",
-  39: "Relist",
+  36: "FulfillBeacon",
+  37: "FulfillFallback",
+  38: "Settle",
+  39: "RefundPull",
+  40: "Relist",
   Initialize: 0,
   SetParams: 1,
   RecordRelease: 2,
@@ -990,10 +1008,11 @@ export const VGachaInstruction = {
   StrandParked: 33,
   RequestPull: 34,
   FulfillPull: 35,
-  FulfillFallback: 36,
-  Settle: 37,
-  RefundPull: 38,
-  Relist: 39,
+  FulfillBeacon: 36,
+  FulfillFallback: 37,
+  Settle: 38,
+  RefundPull: 39,
+  Relist: 40,
 } as const;
 
 export type VGachaInstruction = (typeof VGachaInstruction)[Exclude<
@@ -1405,6 +1424,17 @@ export function identifyVGachaInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([17, 82, 219, 45, 13, 116, 26, 16]),
+      ),
+      0,
+    )
+  ) {
+    return VGachaInstruction.FulfillBeacon;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([113, 82, 131, 10, 3, 41, 199, 53]),
       ),
       0,
@@ -1562,6 +1592,9 @@ export type ParsedVGachaInstruction<
   | ({
       instructionType: typeof VGachaInstruction.FulfillPull;
     } & ParsedFulfillPullInstruction<TProgram>)
+  | ({
+      instructionType: typeof VGachaInstruction.FulfillBeacon;
+    } & ParsedFulfillBeaconInstruction<TProgram>)
   | ({
       instructionType: typeof VGachaInstruction.FulfillFallback;
     } & ParsedFulfillFallbackInstruction<TProgram>)
@@ -1832,6 +1865,13 @@ export function parseVGachaInstruction<TProgram extends string>(
         ...parseFulfillPullInstruction(instruction),
       };
     }
+    case VGachaInstruction.FulfillBeacon: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: VGachaInstruction.FulfillBeacon,
+        ...parseFulfillBeaconInstruction(instruction),
+      };
+    }
     case VGachaInstruction.FulfillFallback: {
       assertIsInstructionWithAccounts(instruction);
       return {
@@ -2070,6 +2110,11 @@ export type VGachaPluginInstructions = {
     input: FulfillPullAsyncInput,
     config?: { programAddress?: Address | HasAddress },
   ) => ReturnType<typeof getFulfillPullInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  fulfillBeacon: (
+    input: FulfillBeaconAsyncInput,
+    config?: { programAddress?: Address | HasAddress },
+  ) => ReturnType<typeof getFulfillBeaconInstructionAsync> &
     SelfPlanAndSendFunctions;
   fulfillFallback: (
     input: FulfillFallbackAsyncInput,
@@ -2423,6 +2468,14 @@ export function vgachaProgram(
             addSelfPlanAndSendFunctions(
               client,
               getFulfillPullInstructionAsync(input, {
+                programAddress:
+                  instructionConfig?.programAddress ?? config.programAddress,
+              }),
+            ),
+          fulfillBeacon: (input, instructionConfig) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getFulfillBeaconInstructionAsync(input, {
                 programAddress:
                   instructionConfig?.programAddress ?? config.programAddress,
               }),

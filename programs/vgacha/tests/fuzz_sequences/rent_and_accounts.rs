@@ -246,6 +246,7 @@ fn resting_collectibles_come_back_whatever_the_rent_fund_gave_away() {
 fn a_rent_cut_comes_back_to_the_rent_fund() {
     const SEED: u64 = 0x3c6e_f372_fe94_f82b;
     let fix = fixtures();
+    pages_of_8();
     let mut w = setup(&fix, SEED);
     let pricer = w.pricer.insecure_clone();
     let admin = w.admin.insecure_clone();

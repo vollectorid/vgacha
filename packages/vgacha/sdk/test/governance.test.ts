@@ -267,4 +267,14 @@ describe("governance, as the JavaScript client read it", () => {
     expect(got.partial).toBe(true);
     expect(got.pending.map((p) => p.index)).toEqual(["4", "5"]);
   });
+
+  it("reads every proposal when the RPC refuses the scan of a multisig with only a few, and says nothing is missing", async () => {
+    const { m, ms } = await governed();
+    const rpc = fakeAccountsRpc(m) as unknown as Record<string, unknown>;
+    const refusing = { ...rpc, getProgramAccounts: () => ({ send: async () => { throw new Error("scan refused"); } }) };
+    const scanned = await fetchPendingChanges({ rpc: fakeAccountsRpc(m), multisig: ms });
+    const got = await fetchPendingChanges({ rpc: refusing as never, multisig: ms });
+    expect(got.partial).toBe(false);
+    expect(got.pending.map((p) => p.index)).toEqual(scanned.pending.map((p) => p.index));
+  });
 });

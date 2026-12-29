@@ -30,7 +30,7 @@ and the repository's README gives it too, with its explorer pages.
 | Price changes | within ×2 or ÷2 of the price when its 24-hour window began | |
 | Entry minimum | a collectible from a wallet enters at $100 or more (`min_entry_value`) | `max_value` |
 | Resting line | under half the entry minimum ($50), a collectible leaves the draw (`rest`) and is paid what it earned. It comes back once priced at or above the line again | |
-| Proof timeout | 2 minutes (`fulfill_timeout_secs`), after which anyone can draw the pull with the fallback seed. It is counted in slots at the pace the chain keeps, and never runs past the 512 slots the chain keeps hashes for (about three and a half minutes at today's 400 ms slots, and about 100 seconds were they to fall to 200 ms), so the proof and the fallback always have the paying slot's hash | 3 minutes |
+| Proof timeout | 60 seconds (`fulfill_timeout_secs`), after which no proof is taken and anyone can draw the pull from its round of drand's beacon, due right then. The bot proves in seconds, so this is how long a pull waits only when it is down. A proof also needs the hash of the slot the pull was paid in, which the chain keeps for 512 slots (about 100 seconds at 200 ms slots) | 90 seconds |
 
 **What a listed collectible is paid.** A collectible priced v is drawn with
 probability (1/v) / Σ(1/w), so the pulls before it is drawn average N × v / H.
@@ -134,7 +134,7 @@ come back with every small move.
 
 1. **Pay** (`request_pull`). The player's maximum goes to the vault. The
    rent of each position the pull will draw, and a small tip for whoever
-   draws it by the fallback if the bot does not, go to the pull's own account.
+   draws it if the bot does not, go to the pull's own account.
    Each pull carries its wallet's next number (`PlayerState`), so a resent
    pull is refused (`StaleNonce`) and can never be paid twice.
 2. **Draw** (`fulfill_pull`). The bot's VRF proof is verified on chain and
@@ -187,18 +187,47 @@ implementation ([vrf-rfc9381](https://github.com/OtaK/vrf-rfc9381)).
 - While a pull waits for its proof, nothing enters or leaves the draw and no
   price in it changes.
 - Pulls are drawn strictly in order.
-- If no proof arrives within the timeout, anyone can draw the pull with a seed
-  taken from a slot hash fixed at payment (`fulfill_fallback`). A pull is never
+- If no proof arrives within the timeout, anyone can draw the pull from
+  [drand](https://docs.drand.love/), a public randomness beacon run by
+  independent organizations (`fulfill_beacon`, below). A pull is never
   refunded instead, because a refund would let the key's holder keep only the
   draws it likes.
 
+### When no proof comes: drand's beacon
+
+drand's `evmnet` network signs the number of a round every 3 seconds, with a
+key split between its members. A round has one valid signature, which nobody
+knows before it is out and anyone can read for good after.
+
+- **The pull's round is fixed when it is paid**: the first one due once its
+  timeout is over. It is worked out from the pull's own time
+  (`beacon_round`), so nobody picks it.
+- **The program verifies the signature itself** (`src/beacon.rs`: BLS over
+  BN254, with Solana's `alt_bn128` syscalls) under the network's public key,
+  a constant of the code. Whoever sends it cannot change a byte of it.
+- **So the pull has one possible draw**, whoever sends it and whenever, one
+  minute late or a year late.
+- **A proof and the beacon can never both draw a pull.** Proofs end the
+  second the round is due by the chain's clock, and the beacon begins then.
+  With no gap between them, a missed proof does not use up the time of the
+  pulls queued behind it.
+
+**If the beacon itself is down**, an hour after the timeout, or after a freeze
+that outlasted it (`BEACON_GRACE_SECS`), anyone can draw the pull from a slot hash
+(`fulfill_fallback`), so no pull waits on drand for good. That is also how a
+pull paid within a day or so (`RESTART_SETTLE_SLOTS`) of a cluster restart is
+drawn, or one waiting when the cluster restarted: after a halt the chain's
+clock runs behind the world's, and the pull's round could be out before the
+pull is paid.
+
 Every proof and seed is emitted (`PullDrawn`, `PullSeeded`,
-`PullDrawnFallback`), so anyone can replay any draw. The SDK's `verifyPull`
+`PullDrawnBeacon`, `PullDrawnFallback`), so anyone can replay any draw. The SDK's `verifyPull`
 does it.
 
 **Where the record lives.** The input is in the payment transaction's
 `PullRequested`, and the proof and the slot hash are in the draw
-transaction's `PullDrawn` and `PullSeeded` (or `PullDrawnFallback`). The
+transaction's `PullDrawn` and `PullSeeded` (or, without a proof, the round
+and its signature in `PullDrawnBeacon`, or `PullDrawnFallback`). The
 program checked both against the chain before emitting them, and a draw
 that did not match would have failed. They are kept as events rather than
 in an account. Events cost the player no rent, nobody can change them once
@@ -218,9 +247,12 @@ what is left. Here is the precise rule (`draw_request` in `src/lib.rs`):
   slot || slot_hash || 0x00) || sha256(SEED_DOMAIN || beta || slot ||
   slot_hash || 0x01)` (`seeded_beta`), with `beta` the VRF output,
   `SEED_DOMAIN` the bytes `vgacha-seed-v1`, `slot` the payment's
-  slot as 8 bytes little-endian and `slot_hash` that slot's hash. For the
-  fallback, the same shape under the domain `vgacha-fallback-v1`,
-  from the request's input and the fallback slot's hash (`fallback_beta`).
+  slot as 8 bytes little-endian and `slot_hash` that slot's hash. Without a
+  proof, the same shape from the request's input in place of `beta`: for the
+  beacon under the domain `vgacha-beacon-v1`, with the round and its
+  signature (`beacon_beta`), and for the fallback under
+  `vgacha-fallback-v1`, with the fallback slot and its hash
+  (`fallback_beta`).
 - Draw `i` (0 for the first collectible of the pull, up to 9) takes
   `h = sha256(seed || i)`, `i` as one byte, reads the first 16 bytes of `h`
   as an unsigned little-endian integer and takes it modulo `total_weight`,
@@ -308,7 +340,7 @@ SOL from its operator after the first page.
 
 Each account is funded at the rent of its day, and Solana's rent is falling
 ([SIMD-0437](https://github.com/solana-foundation/solana-improvement-documents)
-lowers it from 6,960 lamports a byte to 696 in steps, and it is 5,080 in 2026).
+lowers it from 6,960 lamports a byte to 696 in steps, and it is 2,575 in December 2026).
 A page (172,056 bytes) funded at 5,080 holds 0.875 SOL, and at 696 its
 minimum is 0.12 SOL. `reclaim_rent` returns what the root and the pages hold
 above their minimum to the rent fund.
@@ -402,11 +434,25 @@ program and through a test program that calls VGacha by CPI.
   upper cap on values, that check is what stops a wrong first price), later
   prices move at most ×2 or ÷2 a window, and the guardian can pause pulls at
   once.
-- **The VRF operator could withhold a proof** to let the fallback draw a pull
-  again. It cannot choose a draw or see two, and a withheld proof holds every
-  pull behind it for the full timeout, in public.
-- **A fallback draw has no secret.** The leader of the slot whose hash seeds it
-  knows the result. This only affects pulls the bot did not prove in time.
+- **The VRF operator could withhold a proof** to let the beacon draw a pull
+  again. It cannot choose a draw, and a withheld proof holds every pull behind
+  it for the full timeout, in public. The chain's clock runs about a second
+  behind the world's, so in a pull's last second its holder could see both
+  draws, which is worth little more than withholding blind.
+- **The beacon is trusted for one thing**: that no group of drand's members
+  large enough to sign a round (its threshold) works together to know it
+  early. That only matters for pulls the bot did not prove in time.
+- **A long stall with no restart.** A halt the cluster recovers from by itself
+  leaves the chain's clock behind the world's for as long as it lasted, with no
+  mark the program can read. While it is behind by more than the timeout, a
+  pull's round is already out when the pull is paid. Whoever pays then knows
+  what the beacon would draw, which matters only if the bot also misses the
+  proof. The guardian can pause pulls until the clock catches up.
+- **A fallback draw has no secret, and changes with time.** The leader of the
+  slot whose hash seeds it knows the result, and one nobody sends for a whole
+  window of slots draws from the next window's hash. This only affects pulls
+  neither the bot nor drand drew within an hour, and those paid near a
+  cluster restart. The bot sends it as soon as it can.
 - **A freeze holds everyone's exits for up to 10 days**, and a fix can run
   during it before anyone could withdraw.
 - **Issuers' powers.** A pNFT's issuer could change its rule set to refuse

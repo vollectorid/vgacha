@@ -21,8 +21,8 @@ use anchor_lang::solana_program::program::{invoke, invoke_signed};
 
 pub const TOKEN_METADATA_ID: Pubkey = anchor_lang::pubkey!("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
 pub const AUTH_RULES_ID: Pubkey = anchor_lang::pubkey!("auth9SigNpDKz4sJJ1DfCTuZrZNSAgh9sFD3rboVmgg");
-pub const ATA_PROGRAM_ID: Pubkey = anchor_lang::pubkey!("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
-pub const SPL_TOKEN_ID: Pubkey = anchor_lang::pubkey!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+pub const ATA_PROGRAM_ID: Pubkey = anchor_spl::associated_token::ID;
+pub const SPL_TOKEN_ID: Pubkey = anchor_spl::token::ID;
 pub const SYSVAR_INSTRUCTIONS_ID: Pubkey = anchor_lang::pubkey!("Sysvar1nstructions1111111111111111111111111");
 
 const METADATA_V1: u8 = 4;
@@ -132,7 +132,7 @@ pub fn token_record_pda(mint: &Pubkey, token: &Pubkey) -> Pubkey {
     .0
 }
 pub fn ata(owner: &Pubkey, mint: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[owner.as_ref(), SPL_TOKEN_ID.as_ref(), mint.as_ref()], &ATA_PROGRAM_ID).0
+    anchor_spl::associated_token::get_associated_token_address(owner, mint)
 }
 
 /// The extra accounts a Token Metadata transfer needs, passed by the caller
@@ -146,7 +146,7 @@ pub fn ata(owner: &Pubkey, mint: &Pubkey) -> Pubkey {
 ///   5 source token record
 pub struct TmAccounts<'a, 'info> {
     pub accounts: &'a [AccountInfo<'info>],
-    pub rule_set: Option<Pubkey>,
+    pub meta: MetaInfo,
 }
 
 impl<'a, 'info> TmAccounts<'a, 'info> {
@@ -159,23 +159,18 @@ impl<'a, 'info> TmAccounts<'a, 'info> {
         let a = &accounts[..Self::LEN];
         let src = ata(from, mint);
         let dst = ata(to, mint);
-        require_keys_eq!(a[0].key(), TOKEN_METADATA_ID, VGachaError::WrongTmAccount);
-        require_keys_eq!(a[1].key(), src, VGachaError::WrongTmAccount);
-        require_keys_eq!(a[2].key(), dst, VGachaError::WrongTmAccount);
-        require_keys_eq!(a[3].key(), metadata_pda(mint), VGachaError::WrongTmAccount);
-        require_keys_eq!(a[4].key(), edition_pda(mint), VGachaError::WrongTmAccount);
-        require_keys_eq!(a[5].key(), token_record_pda(mint, &src), VGachaError::WrongTmAccount);
-        require_keys_eq!(a[6].key(), token_record_pda(mint, &dst), VGachaError::WrongTmAccount);
-        require_keys_eq!(a[7].key(), SYSVAR_INSTRUCTIONS_ID, VGachaError::WrongTmAccount);
-        require_keys_eq!(a[8].key(), ATA_PROGRAM_ID, VGachaError::WrongTmAccount);
-        require_keys_eq!(a[9].key(), AUTH_RULES_ID, VGachaError::WrongTmAccount);
+        let expected = [
+            TOKEN_METADATA_ID, src, dst, metadata_pda(mint), edition_pda(mint), token_record_pda(mint, &src),
+            token_record_pda(mint, &dst), SYSVAR_INSTRUCTIONS_ID, ATA_PROGRAM_ID, AUTH_RULES_ID,
+        ];
+        for (account, key) in a.iter().zip(expected) {
+            require_keys_eq!(account.key(), key, VGachaError::WrongTmAccount);
+        }
         require_keys_eq!(*a[3].owner, TOKEN_METADATA_ID, VGachaError::WrongTmAccount);
         let meta = read_metadata(&a[3].try_borrow_data()?, mint)?;
-        match meta.rule_set {
-            Some(rs) => require_keys_eq!(a[10].key(), rs, VGachaError::WrongTmAccount),
-            None => require_keys_eq!(a[10].key(), TOKEN_METADATA_ID, VGachaError::WrongTmAccount),
-        }
-        Ok(Self { accounts: a, rule_set: meta.rule_set })
+        // Token Metadata reads an absent optional account as its own id.
+        require_keys_eq!(a[10].key(), meta.rule_set.unwrap_or(TOKEN_METADATA_ID), VGachaError::WrongTmAccount);
+        Ok(Self { accounts: a, meta })
     }
 
     /// Token Metadata `Transfer` V1 of the one collectible, `from` -> `to`. `from`
@@ -192,11 +187,6 @@ impl<'a, 'info> TmAccounts<'a, 'info> {
         seeds: Option<&[&[&[u8]]]>,
     ) -> Result<()> {
         let a = self.accounts;
-        // Token Metadata reads an absent optional account as its own id.
-        let rule_set = match self.rule_set {
-            Some(_) => AccountMeta::new_readonly(a[10].key(), false),
-            None => AccountMeta::new_readonly(TOKEN_METADATA_ID, false),
-        };
         let metas = vec![
             AccountMeta::new(a[1].key(), false),                  // token
             AccountMeta::new_readonly(from.key(), false),         // token owner
@@ -214,7 +204,7 @@ impl<'a, 'info> TmAccounts<'a, 'info> {
             AccountMeta::new_readonly(token_program.key(), false),
             AccountMeta::new_readonly(a[8].key(), false),         // associated token program
             AccountMeta::new_readonly(a[9].key(), false),         // auth rules program
-            rule_set,                                             // auth rules (rule set)
+            AccountMeta::new_readonly(a[10].key(), false),        // auth rules (rule set)
         ];
         let mut data = Vec::with_capacity(11);
         data.push(TM_TRANSFER);

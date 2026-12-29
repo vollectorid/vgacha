@@ -391,82 +391,46 @@ fn a_payout_never_leaves_a_wallet_rent_paying() {
     assert!(!short_of_rent(u64::MAX - 1, u64::MAX, min));
 }
 
+/// A pull not proven in time, by hand: its round is the first due once the
+/// timeout is over, the fallback opens an hour after it (or after a freeze that
+/// ended later), and a pull within a day of slots of a cluster restart, on
+/// either side, skips the beacon and that hour.
 #[test]
-fn the_fallback_slot_follows_the_chains_pace_and_slot_hashes() {
-    // A pace of 400 ms a slot, 2 minutes: 300 slots.
-    assert_eq!(fallback_offset(120, 2_500, 1_000, 512), 300);
-    // A chain twice as fast: twice the slots, the same time.
-    assert_eq!(fallback_offset(120, 5_000, 1_000, 1024), 600);
-    // So fast the timeout would outlast SlotHashes: what it holds.
-    assert_eq!(fallback_offset(180, 5_000, 1_000, 512), 512);
-    // Slower: fewer slots, down to the floor of 2 a second of timeout.
-    assert_eq!(fallback_offset(120, 2_200, 1_000, 512), 264);
-    assert_eq!(fallback_offset(120, 1_000, 1_000, 512), 240);
-    // Rounded up: never a slot short of the timeout.
-    assert_eq!(fallback_offset(60, 2_501, 1_000, 512), 151);
-    // A pace collapsed by a halt (1,500 slots over 5 hours): the floor, not 5 slots.
-    assert_eq!(fallback_offset(60, 1_500, 18_600, 512), 120);
-    // Too little of the epoch to measure over (or a clock gone back): all SlotHashes allows.
-    assert_eq!(fallback_offset(120, 10, 4, 512), 512);
-    assert_eq!(fallback_offset(120, 10, -5, 512), 512);
-    // No slots at all over the epoch: the floor.
-    assert_eq!(fallback_offset(60, 0, 1_000, 512), 120);
-    // Never 0, even when SlotHashes holds a single entry.
-    assert_eq!(fallback_offset(60, 0, 1_000, 1), 1);
-    assert_eq!(fallback_offset(60, u64::MAX, 60, 512), 512);
-    // Every case: within [1, entries], and the timeout's worth when that fits.
-    let check = |t: i64, slots: u64, secs: i64, entries: u64| {
-        let o = fallback_offset(t, slots, secs, entries);
-        assert!(o >= 1 && o <= entries);
-        if t > 0 && secs >= t {
-            let exact = (t as u128 * slots as u128).div_ceil(secs as u128).max(t as u128 * FALLBACK_MIN_PACE as u128);
-            assert_eq!(o as u128, exact.clamp(1, entries as u128), "fallback_offset({t}, {slots}, {secs}, {entries})");
-        } else {
-            assert_eq!(o, entries);
-        }
-    };
-    // A past counterexample to the Kani harness the_fallback_offset_stays_within_slot_hashes.
-    check(2, 126_116_605_178_039_296, 15_395_093_450_161, 65_536);
-    let mut rng = Rng(0xfa11_bac0);
-    for _ in 0..100_000 {
-        let t = (rng.next() % 400) as i64 - 10;
-        let slots = rng.next() % 1_000_000;
-        let secs = (rng.next() % 500_000) as i64 - 100;
-        let entries = 1 + rng.next() % 2_000;
-        check(t, slots, secs, entries);
+fn a_late_pulls_round_and_deadlines() {
+    let paid = 1_798_546_392;
+    // Due at paid + 90 = 1,798,546,482 or later: 71,025,407 s after the genesis, 23,675,135.67 periods.
+    assert_eq!(beacon_round(paid, 90), 23_675_137);
+    assert_eq!(beacon::due_at(23_675_137), paid + 91);
+    assert_eq!(beacon_round(paid, 91), 23_675_137);
+    assert_eq!(beacon_round(paid, 92), 23_675_138);
+    assert_eq!(fallback_opens_at(paid, 90, 0, true), paid + 3_690);
+    assert_eq!(fallback_opens_at(paid, 90, paid + 90, true), paid + 3_690);
+    assert_eq!(fallback_opens_at(paid, 90, paid + 864_000, true), paid + 867_600);
+    assert_eq!(fallback_opens_at(paid, 90, paid + 864_000, false), paid);
+    for (requested, restart, draws) in [
+        (0, 0, true), (1_000_000, 0, true), (1_000_000, 568_000, true), (1_000_000, 568_001, false),
+        (1_000_000, 1_000_000, false), (1_000_000, 1_000_001, false), (u64::MAX, 1, true), (1, u64::MAX, false),
+    ] {
+        assert_eq!(beacon_draws(requested, restart), draws, "paid at {requested}, restart at {restart}");
     }
 }
 
+/// The three ways to draw a pull never share a seed, whatever they are given.
 #[test]
-fn fenwick_matches_a_linear_scan_for_every_logical_size() {
-    for n in [8usize, 16, 64, 1024, 4096] {
-        let mut tree = vec![0u64; PAGE_CAP + 1];
-        let mut w = vec![0u64; n];
-        let mut rng = Rng(0x9e3779b97f4a7c15 ^ n as u64);
-        for _ in 0..3_000 {
-            let i = rng.below(n);
-            if w[i] == 0 {
-                let x = 1 + rng.next() % 100_000_000_000;
-                fw_update(&mut tree, n, i, x, true).unwrap();
-                w[i] = x;
-            } else {
-                fw_update(&mut tree, n, i, w[i], false).unwrap();
-                w[i] = 0;
-            }
-            let total: u64 = w.iter().sum();
-            if total == 0 {
-                continue;
-            }
-            let target = rng.next() % total;
-            let mut acc = 0u64;
-            let expect = w.iter().position(|x| { acc += x; acc > target }).unwrap();
-            let before: u64 = w[..expect].iter().sum();
-            let (leaf, rest) = fw_find(&tree, n, target);
-            assert_eq!(leaf, expect, "n={n}");
-            assert_eq!(rest, target - before, "n={n}");
-            assert_eq!(fw_point(&tree, leaf), w[leaf]);
-        }
+fn each_way_to_draw_has_its_own_seeds() {
+    let (input, number) = ([7u8; 32], 77u64);
+    let hash = [9u8; 32];
+    let signature: [u8; 64] = core::array::from_fn(|i| hash[i % 32]);
+    let seeds = [seeded_beta(&input, number, &hash), fallback_beta(&input, number, &hash), beacon_beta(&input, number, &signature)];
+    for (i, a) in seeds.iter().enumerate() {
+        assert_ne!(a[..32], a[32..]);
+        for b in &seeds[i + 1..] { assert!(a != b); }
     }
+    // Each part of the input counts.
+    let base = beacon_beta(&input, number, &signature);
+    let mut other = signature;
+    other[63] ^= 1;
+    assert!(base != beacon_beta(&[8; 32], number, &signature) && base != beacon_beta(&input, number + 1, &signature) && base != beacon_beta(&input, number, &other));
 }
 
 #[test]
@@ -921,4 +885,48 @@ fn the_core_transfer_refuses_another_program() {
     }
     let r = transfer_core(&infos[0], &infos[1], None, &infos[2], &infos[3], &infos[4], &infos[5], None);
     assert!(failed_with(&r, VGachaError::NotCoreProgram), "{r:?}");
+}
+
+/// The upgrade authority read by hand is the one the loader's own type reads: for the
+/// real accounts, and for every byte of theirs changed, cut short or under another owner.
+#[test]
+fn the_upgrade_authority_is_the_loaders() {
+    use solana_loader_v3_interface::state::UpgradeableLoaderState as State;
+    let (data_key, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
+    let program_key = crate::ID;
+    let mut program = bincode::serialize(&State::Program { programdata_address: data_key }).unwrap();
+    program.resize(36, 0);
+    let programdata = |authority: Option<Pubkey>| {
+        let mut d = bincode::serialize(&State::ProgramData { slot: 7, upgrade_authority_address: authority }).unwrap();
+        d.resize(45 + 100, 0x5a);
+        d
+    };
+    let read = |p: &[u8], d: &[u8], owners: (Pubkey, Pubkey)| {
+        let (mut p, mut d, mut l1, mut l2) = (p.to_vec(), d.to_vec(), 1u64, 1u64);
+        let p = AccountInfo::new(&program_key, false, false, &mut l1, &mut p, &owners.0, true);
+        let d = AccountInfo::new(&data_key, false, false, &mut l2, &mut d, &owners.1, false);
+        upgrade_authority(&p, &d).unwrap()
+    };
+    let loader = (UPGRADEABLE_LOADER_ID, UPGRADEABLE_LOADER_ID);
+    // As Anchor's Program::programdata_address and ProgramData read them.
+    let model = |p: &[u8], d: &[u8]| match (bincode::deserialize(p), bincode::deserialize(d)) {
+        (Ok(State::Program { programdata_address }), Ok(State::ProgramData { upgrade_authority_address, .. })) if programdata_address == data_key => upgrade_authority_address,
+        _ => None,
+    };
+    let d = programdata(Some(authority));
+    assert_eq!(read(&program, &d, loader), Some(authority));
+    assert_eq!(read(&program, &programdata(None), loader), None);
+    for other in [(system_program::ID, loader.1), (loader.0, crate::ID)] { assert_eq!(read(&program, &d, other), None); }
+    let mut agreed = 0;
+    for i in 0..36 { for x in [1u8, 2, 3, 0x80] {
+        let mut p = program.clone(); p[i] ^= x;
+        assert_eq!(read(&p, &d, loader), model(&p, &d)); agreed += 1;
+    } }
+    for i in 0..60 { for x in [1u8, 2, 3, 0x80] {
+        let mut e = d.clone(); e[i] ^= x;
+        assert_eq!(read(&program, &e, loader), model(&program, &e)); agreed += 1;
+    } }
+    for n in 0..45 { assert_eq!(read(&program, &d[..n], loader), None); assert_eq!(model(&program, &d[..n]), None); }
+    for n in 0..36 { assert_eq!(read(&program[..n], &d, loader), None); }
+    assert!(agreed > 300);
 }

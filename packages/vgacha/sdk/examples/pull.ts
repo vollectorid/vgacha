@@ -19,7 +19,7 @@ try {
   console.error(`not paid: ${explainError(e)}`);
   process.exit(1);
 }
-// Resolves once the draw is complete, with its proof (or fallback slot hash) read from the program's events.
+// Resolves once the draw is complete, with its proof (or what drew it past its timeout) read from the program's events.
 const pull = await waitForDraw(rpc, plan.request);
 console.log(`drawn: ${pull.collectibles.join(", ")}`);
 // The check needs nothing but the chain. It verifies the proof against the VRF key in force when the pull was paid.

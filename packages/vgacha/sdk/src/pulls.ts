@@ -1,25 +1,21 @@
 /**
- * Reading and verifying a pull. This covers its VRF input (fixed at payment),
- * the proof (or the slot hash that drew it past its timeout), the seed and
- * the collectibles drawn, all from the program's own events in the pull's
- * transactions, so nothing off chain has to be trusted. It also finds the VRF
- * key in force for a pull.
+ * Reading a pull: its VRF input (fixed at payment), the proof (or what drew it
+ * past its timeout, a beacon round's signature or a slot hash) and the
+ * collectibles drawn, all from the program's own events in the pull's
+ * transactions, and the VRF key in force for it. verify.ts checks what is read
+ * here, apart so that reading a pull does not load the curves.
  */
-import { sha256 } from "@noble/hashes/sha2.js";
 import {
-  getAddressEncoder, isSolanaError, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
+  isSolanaError, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
   type Address, type GetAccountInfoApi, type GetSignaturesForAddressApi, type GetTransactionApi, type Rpc, type Signature,
 } from "@solana/kit";
 import { VGachaError } from "./errors.js";
 import { fetchMaybePullRequestAnyLayout as fetchMaybePullRequest } from "./pull-request.js";
-import type { PullRequest } from "./generated/accounts/index.js";
 import { findConfigPda } from "./generated/pdas/index.js";
 import { VGACHA_PROGRAM_ADDRESS } from "./generated/programs/index.js";
 import { RequestStatus } from "./constants.js";
 import { eventsFromLogs } from "./events.js";
-import { planDraws, slotHashIn, type DrawPricing, type DrawState } from "./draw.js";
 import { fetchPoolConfig, type ProgramOptions } from "./pool.js";
-import { fallbackBeta, seededBeta, verifyProof } from "./vrf.js";
 
 type HistoryRpc = Rpc<GetAccountInfoApi & GetSignaturesForAddressApi & GetTransactionApi>;
 
@@ -46,6 +42,8 @@ export type PullResult = {
   /** For a proven draw, the proof and the slot hash mixed into the seed. */
   proof: Uint8Array | null;
   seedSlot: { slot: bigint; hash: Uint8Array } | null;
+  /** For a draw by the beacon, its round and the round's signature, with when the pull was paid by the chain's clock and the pool's timeout then, which fix that round. */
+  beacon: { round: bigint; signature: Uint8Array; requestedAt: bigint; fulfillTimeoutSecs: bigint } | null;
   /** For a fallback draw, the slot hash that seeded it. */
   fallback: { slot: bigint; hash: Uint8Array } | null;
   /** Collectibles drawn, in order. */
@@ -60,12 +58,12 @@ export type PullResult = {
 /**
  * Whether a pull's result is all there, meaning it is drawn, every
  * collectible is named, and the randomness is read (a proof and its seed's
- * slot hash, or a fallback's slot hash). A result filled from the open
- * request account while the history lags is drawn but not complete, since it
- * has no proof yet.
+ * slot hash, a beacon round's signature, or a fallback's slot hash). A result
+ * filled from the open request account while the history lags is drawn but
+ * not complete, since it has no proof yet.
  */
 export function isPullComplete(r: PullResult): boolean {
-  return r.status === "drawn" && r.collectibles.length === r.count && r.collectibles.every(Boolean) && ((r.proof !== null && r.seedSlot !== null) || r.fallback !== null);
+  return r.status === "drawn" && r.collectibles.length === r.count && r.collectibles.every(Boolean) && ((r.proof !== null && r.seedSlot !== null) || r.beacon !== null || r.fallback !== null);
 }
 
 /** Options of fetchPullResult. */
@@ -97,12 +95,12 @@ export type PullHistoryOptions = ProgramOptions & {
  */
 export async function fetchPullResult(rpc: HistoryRpc, request: Address, options: PullHistoryOptions = {}): Promise<PullResult | null> {
   const { programAddress = VGACHA_PROGRAM_ADDRESS, maxTransactions = 100, maxSignatures = 20_000 } = options;
-  // Transactions read, by signature: their slot and logs.
-  const read = new Map<Signature, { slot: bigint | null; logs: readonly string[] } | null>();
+  // Transactions read, by signature.
+  const read = new Map<Signature, Omit<ReadTransaction, "signature"> | null>();
   const readOne = async (signature: Signature) => {
     if (read.has(signature)) return;
     const tx = await transactionOf(rpc, signature);
-    read.set(signature, tx && !tx.meta?.err ? { slot: tx.slot != null ? BigInt(tx.slot) : null, logs: tx.meta?.logMessages ?? [] } : null);
+    read.set(signature, tx && !tx.meta?.err ? { slot: tx.slot != null ? BigInt(tx.slot) : null, time: tx.blockTime != null ? BigInt(tx.blockTime) : null, logs: tx.meta?.logMessages ?? [] } : null);
   };
   const assemble = () => fromEvents([...read].flatMap(([signature, t]) => (t ? [{ signature, ...t }] : [])), request, programAddress);
   for (const s of [options.signatures?.paidIn, options.signatures?.drawnIn]) if (s) await readOne(s);
@@ -150,8 +148,11 @@ export async function fetchPullResult(rpc: HistoryRpc, request: Address, options
   return result;
 }
 
+/** What a pull is put together from: a transaction's slot, its block's time and its logs. */
+type ReadTransaction = { signature: Signature; slot: bigint | null; time: bigint | null; logs: readonly string[] };
+
 /** A pull put together from the program's events in its transactions, oldest first. */
-function fromEvents(txs: { signature: Signature; slot: bigint | null; logs: readonly string[] }[], request: Address, programAddress: Address): PullResult | null {
+function fromEvents(txs: ReadTransaction[], request: Address, programAddress: Address): PullResult | null {
   let result: PullResult | null = null;
   // By slot; in the order read where a slot is not known (they were read oldest first).
   for (const t of [...txs].sort((a, b) => (a.slot == null || b.slot == null ? 0 : a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : 0))) {
@@ -159,17 +160,16 @@ function fromEvents(txs: { signature: Signature; slot: bigint | null; logs: read
       if (e.name === "PullRequested" && e.data.request === request && !result) {
         result = {
           request, id: e.data.id, player: e.data.player, count: e.data.count, requested: e.data.count, unitPrice: e.data.unitPrice, prices: [],
-          charged: null, refund: null, alpha: new Uint8Array(e.data.alpha), status: "awaiting", proof: null, seedSlot: null, fallback: null,
+          charged: null, refund: null, alpha: new Uint8Array(e.data.alpha), status: "awaiting", proof: null, seedSlot: null, beacon: null, fallback: null,
           collectibles: [], paidIn: t.signature, drawnIn: null, paidSlot: t.slot, drawnSlot: null,
         };
       }
       if (!result || !("id" in e.data) || e.data.id !== result.id) continue;
-      if (e.name === "PullDrawn") { result.proof = new Uint8Array(e.data.proof); result.status = "drawn"; result.drawnIn = t.signature; result.drawnSlot = t.slot; }
+      if (e.name === "PullDrawn") result.proof = new Uint8Array(e.data.proof);
+      if (e.name === "PullDrawnBeacon") result.beacon = { round: e.data.round, signature: new Uint8Array(e.data.signature), requestedAt: e.data.requestedAt, fulfillTimeoutSecs: e.data.fulfillTimeoutSecs };
+      if (e.name === "PullDrawnFallback") result.fallback = { slot: e.data.slot, hash: new Uint8Array(e.data.slotHash) };
+      if (e.name === "PullDrawn" || e.name === "PullDrawnBeacon" || e.name === "PullDrawnFallback") { result.status = "drawn"; result.drawnIn = t.signature; result.drawnSlot = t.slot; }
       if (e.name === "PullSeeded") result.seedSlot = { slot: e.data.slot, hash: new Uint8Array(e.data.slotHash) };
-      if (e.name === "PullDrawnFallback") {
-        result.fallback = { slot: e.data.slot, hash: new Uint8Array(e.data.slotHash) };
-        result.status = "drawn"; result.drawnIn = t.signature; result.drawnSlot = t.slot;
-      }
       if (e.name === "CollectibleDrawn") { result.collectibles[e.data.index] = e.data.asset; result.prices[e.data.index] = e.data.price; }
       // Draws made (fewer when the price rose past the maximum), total charged, refund.
       if (e.name === "PullCharged") { result.count = e.data.drawn; result.charged = e.data.charged; result.refund = e.data.refund; }
@@ -202,9 +202,9 @@ function refusedForGood(e: unknown): boolean {
 
 /**
  * Wait until a pull is drawn and resolve with its complete result, with its
- * proof or its fallback slot hash (isPullComplete). The VRF proof normally
- * arrives within seconds, and past the timeout anyone may draw it by the
- * fallback. While the account shows it drawn and the history
+ * proof, its beacon round's signature or its fallback slot hash
+ * (isPullComplete). The VRF proof normally arrives within seconds, and past the
+ * timeout anyone may draw it by the beacon (getLateDrawInstructions). While the account shows it drawn and the history
  * lags, the history is read again every `intervalMs`. Throws TIMEOUT after
  * `timeoutMs` (its `context.pull` is the result read so far, if any). A read
  * the RPC answers with an HTTP 4xx other than 429 fails it at once, as does
@@ -255,186 +255,6 @@ export async function waitForDraw(
     }
     await new Promise((res) => setTimeout(res, Math.min(400, intervalMs)));
   }
-}
-
-// ------------------------------------------------------------------ verifying
-
-/** The program's domain for a pull's VRF input (ALPHA_DOMAIN). */
-const ALPHA_DOMAIN = new TextEncoder().encode("vgacha-v3");
-const u64le = (n: bigint) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, n, true); return b; };
-
-/**
- * A pull's VRF input as the program fixes it at payment, which is the sha256
- * of its domain, the program's address, the pull's queue id, the player, the count
- * asked for, the slot it was paid in, and the newest slot hash the SlotHashes
- * sysvar held then (the paying slot's parent).
- */
-export function pullAlpha(args: { programAddress?: Address; id: bigint; player: Address; count: number; slot: bigint; recentSlotHash: Uint8Array }): Uint8Array {
-  const enc = getAddressEncoder();
-  const parts = [ALPHA_DOMAIN, enc.encode(args.programAddress ?? VGACHA_PROGRAM_ADDRESS), u64le(args.id), enc.encode(args.player), Uint8Array.of(args.count), u64le(args.slot), args.recentSlotHash];
-  const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of parts) { all.set(p, at); at += p.length; }
-  return sha256(all);
-}
-
-/**
- * The newest slot hash SlotHashes held while `slot` ran (the newest entry of
- * an earlier slot), from the sysvar's bytes, or null when they no longer reach
- * that far back (they hold the last 512 slots, about three and a half minutes).
- */
-export function slotHashBefore(slotHashes: Uint8Array, slot: bigint): { slot: bigint; hash: Uint8Array } | null {
-  if (slotHashes.byteLength < 8) return null;
-  const v = new DataView(slotHashes.buffer, slotHashes.byteOffset, slotHashes.byteLength);
-  const len = Math.min(Number(v.getBigUint64(0, true)), Math.floor((slotHashes.byteLength - 8) / 40));
-  for (let i = 0; i < len; i++) {
-    const at = 8 + i * 40;
-    const s = v.getBigUint64(at, true);
-    if (s < slot) return { slot: s, hash: slotHashes.slice(at + 8, at + 40) };
-  }
-  return null;
-}
-
-/** A check's outcome, saying whether it ran and held, ran and failed, or lacked the data it needs. */
-export type CheckResult = "passed" | "failed" | "unchecked";
-
-/** What verifyPull (or verifyPullDraw) found. */
-export type PullCheck = {
-  /**
-   * True only when the randomness is proven and nothing checked failed. A
-   * proven draw needs the proof to verify for `pull.alpha` under the key. A
-   * fallback draw needs its slot to be at or past the request's fallback slot
-   * and its hash to be the SlotHashes sysvar's (checking both needs `request`
-   * and `slotHashes`). Without them a fallback draw is not proven here,
-   * though the program checked it on chain. `checks` says what ran.
-   */
-  valid: boolean;
-  how: "proof" | "fallback" | "none";
-  checks: {
-    /** The VRF proof verifies for the pull's input under the key. */
-    proof: CheckResult;
-    /** Whether the pull's input is this pull's, compared with the request account's or recomputed from its fields and the paying slot's parent hash. */
-    alpha: CheckResult;
-    /** Whether a proven draw's seed is mixed with the hash of the slot it was paid in (the request's slot, the sysvar's hash). */
-    seedSlot: CheckResult;
-    /** A fallback draw's slot is at or past the request's fallback slot. */
-    fallbackSlot: CheckResult;
-    /** A fallback draw's slot hash is the sysvar's. */
-    fallbackHash: CheckResult;
-    /** The collectibles listed are the ones the seed draws from the pool's state before the draw. */
-    collectibles: CheckResult;
-  };
-  /** The VRF output (proven pulls) and the 64-byte seed the draw used. */
-  beta: Uint8Array | null;
-  seed: Uint8Array | null;
-  reason: string;
-};
-
-/** What verifyPull can check a pull against, besides the VRF key. */
-export type VerifyPullOptions = ProgramOptions & {
-  /** The pull's request account, read while it is open (fetchMaybePullRequestAnyLayout), for its input, slots and fallback slot. */
-  request?: Pick<PullRequest, "id" | "player" | "requestedCount" | "requestedSlot" | "fallbackSlot" | "alpha">;
-  /** The SlotHashes sysvar's bytes, read while they still hold the pull's slots (about three and a half minutes). */
-  slotHashes?: Uint8Array;
-};
-
-/**
- * The pool's draw state just before a pull's draw (its root's tree and total
- * weight, or a DrawState), its pages and a reader of their bytes then, to
- * replay the draw from the seed (planDraws). With `pricing`, each draw priced
- * as the program priced it.
- */
-export type PullReplay = { pageAddresses: Address[]; pageSlots: number; loadPage: (address: Address) => Promise<Uint8Array>; pricing?: DrawPricing }
-  & ({ state: DrawState } | { rootTree: bigint[]; totalWeight: bigint });
-
-const equal = (a: Uint8Array | ArrayLike<number>, b: Uint8Array | ArrayLike<number>) => a.length === b.length && Array.from(a).every((x, i) => x === b[i]);
-/** One result of several comparisons: failed if any failed, passed if any ran. */
-const combine = (...results: (boolean | null)[]): CheckResult => (results.includes(false) ? "failed" : results.includes(true) ? "passed" : "unchecked");
-
-/** `valid` and `reason` from what ran. */
-function concluded(how: PullCheck["how"], checks: PullCheck["checks"], seedSlotRead: boolean): Pick<PullCheck, "valid" | "reason"> {
-  const failed = (Object.entries(checks) as [keyof PullCheck["checks"], CheckResult][]).filter(([, r]) => r === "failed").map(([k]) => k);
-  const proven = how === "proof" ? checks.proof === "passed" : how === "fallback" ? checks.fallbackSlot === "passed" && checks.fallbackHash === "passed" : false;
-  const valid = proven && !failed.length;
-  let reason: string;
-  if (how === "none") reason = "not drawn yet (or the history read holds neither its proof nor its fallback draw)";
-  else if (failed.length) reason = `failed: ${failed.join(", ")}`;
-  else if (how === "proof") {
-    reason = `the proof verifies under this key${checks.alpha === "passed" ? ", for this pull's input" : " (its input not tied to this pull: pass request or slotHashes)"}`
-      + (seedSlotRead ? "" : "; the seed's slot hash was not in the history read");
-  } else if (valid) reason = "drawn past its timeout by the fallback, from the slot hash the sysvar holds, at or past its fallback slot";
-  else reason = "drawn past its timeout by the fallback: not proven here (pass request and slotHashes while they hold its slots); the program checked it on chain";
-  return { valid, reason };
-}
-
-/**
- * Verify a pull's randomness, and whatever else the data given allows (see
- * PullCheck, where `valid` means only what was proven and `checks` gives each
- * step). A proven pull's proof must verify for its input under
- * `vrfPublicKey` (the pool's key at draw time, from fetchVrfKeyForPull), and
- * its seed is the VRF output mixed with the hash of the slot it was paid in.
- * A fallback draw's seed is its input mixed with the slot hash the program
- * read. With `request` and `slotHashes`, the input, the slots and the hashes
- * are checked too, and verifyPullDraw also replays the collectibles.
- */
-export function verifyPull(pull: PullResult, vrfPublicKey: Uint8Array, options: VerifyPullOptions = {}): PullCheck {
-  const { request, slotHashes, programAddress = VGACHA_PROGRAM_ADDRESS } = options;
-  const checks: PullCheck["checks"] = { proof: "unchecked", alpha: "unchecked", seedSlot: "unchecked", fallbackSlot: "unchecked", fallbackHash: "unchecked", collectibles: "unchecked" };
-  // The input: the open account's, and recomputed where the paying slot's parent hash is still in the sysvar.
-  const paidAt = request?.requestedSlot ?? pull.seedSlot?.slot ?? null;
-  const parent = slotHashes && paidAt != null ? slotHashBefore(slotHashes, paidAt) : null;
-  checks.alpha = combine(
-    request ? equal(request.alpha, pull.alpha) && request.id === pull.id && request.player === pull.player : null,
-    parent && paidAt != null
-      ? equal(pullAlpha({ programAddress, id: pull.id, player: pull.player, count: request?.requestedCount ?? pull.requested, slot: paidAt, recentSlotHash: parent.hash }), pull.alpha)
-      : null,
-  );
-  let how: PullCheck["how"] = "none";
-  let beta: Uint8Array | null = null;
-  let seed: Uint8Array | null = null;
-  if (pull.fallback) {
-    how = "fallback";
-    checks.fallbackSlot = combine(request ? pull.fallback.slot >= request.fallbackSlot : null);
-    const inSysvar = slotHashes ? slotHashIn(slotHashes, pull.fallback.slot) : null;
-    checks.fallbackHash = combine(inSysvar ? equal(inSysvar, pull.fallback.hash) : null);
-    seed = fallbackBeta(pull.alpha, pull.fallback.slot, pull.fallback.hash);
-  } else if (pull.proof) {
-    how = "proof";
-    beta = verifyProof(vrfPublicKey, pull.alpha, pull.proof);
-    checks.proof = beta ? "passed" : "failed";
-    if (pull.seedSlot) {
-      const inSysvar = slotHashes ? slotHashIn(slotHashes, pull.seedSlot.slot) : null;
-      checks.seedSlot = combine(request ? pull.seedSlot.slot === request.requestedSlot : null, inSysvar ? equal(inSysvar, pull.seedSlot.hash) : null);
-      if (beta) seed = seededBeta(beta, pull.seedSlot.slot, pull.seedSlot.hash);
-    }
-  }
-  return { ...concluded(how, checks, !!pull.seedSlot), how, checks, beta, seed };
-}
-
-/**
- * verifyPull, plus the draw replayed from the seed on the pool's state just
- * before it (`replay`). `checks.collectibles` says whether the collectibles
- * listed are the ones the seed draws, and a mismatch makes the check
- * invalid. It is for whoever kept that state (a keeper, an indexer), since
- * the state after the draw is no use.
- */
-export async function verifyPullDraw(pull: PullResult, vrfPublicKey: Uint8Array, options: VerifyPullOptions & { replay: PullReplay }): Promise<PullCheck> {
-  const check = verifyPull(pull, vrfPublicKey, options);
-  const { replay } = options;
-  if (!check.seed) return check;
-  let collectibles: CheckResult;
-  try {
-    const plan = await planDraws({
-      ...("state" in replay ? { state: replay.state } : { rootTree: replay.rootTree, totalWeight: replay.totalWeight }),
-      seed: check.seed, count: replay.pricing ? pull.requested : pull.count, pageAddresses: replay.pageAddresses, pageSlots: replay.pageSlots, loadPage: replay.loadPage,
-      ...(replay.pricing ? { pricing: replay.pricing } : {}),
-    });
-    collectibles = combine(plan.draws.length === pull.count && plan.draws.every((d, i) => d.asset === pull.collectibles[i]));
-  } catch {
-    collectibles = "failed"; // the state given cannot draw this pull
-  }
-  const checks = { ...check.checks, collectibles };
-  return { ...check, checks, ...concluded(check.how, checks, !!pull.seedSlot) };
 }
 
 // ------------------------------------------------------------------ the VRF key in force

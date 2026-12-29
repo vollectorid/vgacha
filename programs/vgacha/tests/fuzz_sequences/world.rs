@@ -17,8 +17,6 @@ pub fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
 }
 
 pub const USD: u64 = 1_000_000;
-/// Slots per epoch in the fuzzer's chain.
-pub const FUZZ_EPOCH_SLOTS: u64 = 4_096;
 /// Lamports the runtime charges for each signature.
 pub const SIGNATURE_FEE: u64 = 5_000;
 
@@ -56,6 +54,10 @@ thread_local! {
     /// The random runs do; the targeted tests keep the fixed defaults they are
     /// written for.
     pub static VARY_BY_SEED: Cell<bool> = const { Cell::new(false) };
+    /// When `setup`'s chain begins (Unix seconds).
+    pub static STARTS_AT: Cell<i64> = const { Cell::new(1_800_000_000) };
+    /// Whether `setup` deploys the binary untouched, the beacon's real key in it.
+    pub static REAL_BEACON: Cell<bool> = const { Cell::new(false) };
 }
 pub fn slot_hashes_len() -> u64 { SLOT_HASHES_LEN.with(Cell::get) as u64 }
 
@@ -69,23 +71,52 @@ pub fn slot_hashes_at(now: u64) -> SlotHashes {
     SlotHashes::new(&entries)
 }
 
+/// The secret key the tests sign the beacon's rounds with, big-endian.
+const BEACON_SECRET: [u8; 32] = [0x17; 32];
+
+/// The program's binary with the tests' key in place of the beacon's.
+pub fn with_beacon_key(mut elf: Vec<u8>) -> Vec<u8> {
+    use ark_ec::AffineRepr;
+    use ark_ff::{BigInteger, PrimeField};
+    let g = ark_bn254::G2Affine::generator();
+    let mut input: Vec<u8> = [g.x.c1, g.x.c0, g.y.c1, g.y.c0].iter().flat_map(|c| c.into_bigint().to_bytes_be()).collect();
+    input.extend_from_slice(&BEACON_SECRET);
+    let ours = solana_bn254::prelude::alt_bn128_g2_multiplication_be(&input.try_into().unwrap()).unwrap();
+    let at: Vec<usize> = (0..=elf.len() - ours.len()).filter(|&i| elf[i..].starts_with(&vgacha::beacon::BEACON_KEY)).collect();
+    assert_eq!(at.len(), 1, "the beacon's key is not in the binary once: {at:?}");
+    elf[at[0]..at[0] + ours.len()].copy_from_slice(&ours);
+    elf
+}
+
+/// `round`'s signature by the tests' key.
+pub fn beacon_signature(round: u64) -> [u8; 64] {
+    let input = [vgacha::beacon::hash_to_curve(round).unwrap().as_slice(), &BEACON_SECRET].concat();
+    solana_bn254::prelude::alt_bn128_g1_multiplication_be(&input).unwrap().try_into().unwrap()
+}
+
 /// Salts that give each choice drawn from a run's seed a stream of its own.
 const ECONOMICS_SALT: u64 = 0x9e37_79b9_7f4a_7c15;
 const PAGE_SIZE_SALT: u64 = 0xc2b2_ae3d_27d4_eb4f;
 const KEYS_SALT: u64 = 0x5bd1_e995_7f4a_7c15;
 const VRF_KEY_SALT: u64 = 0xa5a5;
+const RESTART_SALT: u64 = 0x3c6e_f372_fe94_f82b;
 
 /// Slots per page: FUZZ_PAGE_SLOTS if set (4096 exercises the deepest draw
 /// trees possible on mainnet). Otherwise a random run draws it from its seed
 /// among small sizes (8 twice as often as the others), so a run spreads over
 /// many pages and every page size's rounding is exercised; the targeted tests
-/// use 8.
+/// use 8, and those about full pages use it always (`pages_of_8`).
 pub fn page_slots_for(seed: u64) -> u32 {
     const SIZES: [u32; 6] = [8, 8, 16, 32, 64, 128];
+    if PAGES_OF_8.with(Cell::get) { return 8; }
     if let Some(n) = std::env::var("FUZZ_PAGE_SLOTS").ok().and_then(|v| v.parse().ok()) { return n; }
     if !VARY_BY_SEED.with(Cell::get) { return 8; }
     SIZES[Rng::new(seed ^ PAGE_SIZE_SALT).below(SIZES.len())]
 }
+
+thread_local! { static PAGES_OF_8: Cell<bool> = const { Cell::new(false) }; }
+/// This test fills pages, so it keeps them at 8 slots whatever FUZZ_PAGE_SLOTS says.
+pub fn pages_of_8() { PAGES_OF_8.with(|c| c.set(true)); }
 
 /// The launch's upper bound on a value, no cap in practice (the most whole
 /// dollars under WEIGHT_SCALE, 10^18 base units).
@@ -106,7 +137,7 @@ pub struct Economics {
 /// The pool's economic settings for a run. The targeted tests keep fixed
 /// defaults (800 / 200 bps, $10 to $50,000, a minute, $50 to enter). Of the
 /// random runs, one in four runs the launch's settings (800 / 200 bps, $1 and
-/// no upper cap, two minutes, $100 to enter); the others draw each setting
+/// no upper cap, the longest timeout, $100 to enter); the others draw each setting
 /// across its whole allowed range, so every check (each charge, refund, fee,
 /// earning and payout is computed from the config) runs at no premium, no fee,
 /// the most of each, and in between.
@@ -118,14 +149,14 @@ pub fn economics(seed: u64) -> Economics {
     let mut r = Rng::new(seed ^ ECONOMICS_SALT);
     if r.below(4) == 0 {
         return Economics { premium_bps: 800, protocol_fee_bps: 200, min_value: USD, max_value: NO_CAP,
-            fulfill_timeout_secs: 120, min_entry_value: 100 * USD, launch: true };
+            fulfill_timeout_secs: 90, min_entry_value: 100 * USD, launch: true };
     }
     let premium_bps = [0, 1, 800, vgacha::MAX_PREMIUM_BPS, r.below(vgacha::MAX_PREMIUM_BPS as usize + 1) as u16][r.below(5)];
     let protocol_fee_bps = [0, 1, 200, vgacha::MAX_PROTOCOL_FEE_BPS, r.below(vgacha::MAX_PROTOCOL_FEE_BPS as usize + 1) as u16][r.below(5)];
     let min_value = [USD, 10 * USD, 25 * USD][r.below(3)];
     // Never under $50,000 (the fixed values some actions use), up to the launch's.
     let max_value = [50_000 * USD, 1_000_000 * USD, 100_000_000_000 * USD, NO_CAP][r.below(4)];
-    let fulfill_timeout_secs = [60, 61, 120, vgacha::MAX_FULFILL_TIMEOUT_SECS][r.below(4)];
+    let fulfill_timeout_secs = [60, 61, 75, vgacha::MAX_FULFILL_TIMEOUT_SECS][r.below(4)];
     let min_entry_value = min_value.max([10, 25, 50, 100][r.below(4)] * USD);
     Economics { premium_bps, protocol_fee_bps, min_value, max_value, fulfill_timeout_secs, min_entry_value, launch: false }
 }
@@ -215,8 +246,7 @@ pub struct World {
     /// Crypt mints pNFTs with one and without, so each is passed its own.
     pub rule_sets: BTreeMap<Pubkey, Option<Pubkey>>,
     /// Chain speed in slots per 10 seconds (20 means 2 slots a second; mainnet
-    /// keeps about 2.5, and the program measures the pace for each pull's
-    /// fallback). A run may set it far from that.
+    /// keeps about 4.7). A run may set it far from that.
     pub slots_per_10s: u64,
     /// Rent at the start of the run. With `rent_drifts`, the chain's rent
     /// varies between a tenth of it and double it during the run.
@@ -435,17 +465,15 @@ impl World {
         let mut c = self.svm.get_sysvar::<Clock>();
         c.unix_timestamp += secs;
         c.slot += ((secs.max(1) as u64) * self.slots_per_10s / 10).max(1);
-        // On a new epoch, stamp its start time from its first slot at this slot rate.
-        let es = self.svm.get_sysvar::<EpochSchedule>();
-        let epoch = es.get_epoch(c.slot);
-        if epoch != c.epoch {
-            c.epoch = epoch;
-            let into = c.slot - es.get_first_slot_in_epoch(epoch);
-            c.epoch_start_timestamp = c.unix_timestamp - (into * 10 / self.slots_per_10s) as i64;
-            self.note("epoch began");
-        }
         self.svm.set_sysvar(&c);
         self.svm.set_sysvar(&slot_hashes_at(c.slot));
+    }
+
+    /// The cluster restarts at this slot.
+    pub fn restart_cluster(&mut self) {
+        let last_restart_slot = self.svm.get_sysvar::<Clock>().slot;
+        self.svm.set_sysvar(&LastRestartSlot { last_restart_slot });
+        self.note("cluster restarted");
     }
 
     pub fn random_position(&mut self, keep: impl Fn(&Position) -> bool) -> Option<(Pubkey, Position)> {
@@ -527,14 +555,9 @@ pub fn setup(fix: &Path, seed: u64) -> World {
         .with_default_programs()
         .with_sigverify(true)
         .with_blockhash_check(true);
-    // Short epochs, so runs cross many and fallback slots are often computed
-    // early in an epoch (including its first minutes).
-    svm.set_sysvar(&EpochSchedule::custom(FUZZ_EPOCH_SLOTS, FUZZ_EPOCH_SLOTS, false));
     let mut clock = svm.get_sysvar::<Clock>();
-    clock.unix_timestamp = 1_800_000_000;
+    clock.unix_timestamp = STARTS_AT.with(Cell::get);
     clock.slot = 1_000;
-    clock.epoch = 0;
-    clock.epoch_start_timestamp = clock.unix_timestamp - 1_000 * 10 / 20;
     svm.set_sysvar(&clock);
     svm.set_sysvar(&slot_hashes_at(1_000));
 
@@ -548,6 +571,7 @@ pub fn setup(fix: &Path, seed: u64) -> World {
     // copy of the build, so a long campaign is unaffected by a rebuild.
     let elf = std::fs::read(std::env::var_os("FUZZ_PROGRAM").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/deploy/vgacha.so")))
         .expect("cargo build-sbf first (scripts/vgacha/fuzz-prepare.sh does)");
+    let elf = if REAL_BEACON.with(Cell::get) { elf } else { with_beacon_key(elf) };
     let program_data = pda(&bpf_loader_upgradeable::ID, &[program.as_ref()]);
     let mut pd = bincode::serialize(&UpgradeableLoaderState::ProgramData { slot: 0, upgrade_authority_address: Some(admin.pubkey()) }).unwrap();
     pd.resize(UpgradeableLoaderState::size_of_programdata_metadata(), 0);
@@ -678,6 +702,10 @@ pub fn setup(fix: &Path, seed: u64) -> World {
         slots_per_10s: 20, rent0: 0, rent_drifts: false, rent_low: 0, keeper, keeper_decoy: decoy, probe: false, frozen_refused: BTreeSet::new(), yields: None };
     w.rent0 = w.svm.get_sysvar::<Rent>().lamports_per_byte;
     w.rent_low = w.rent0;
+    // One random run in four begins just after a cluster restart, so its pulls skip the beacon.
+    if VARY_BY_SEED.with(Cell::get) && Rng::new(seed ^ RESTART_SALT).below(4) == 0 {
+        w.restart_cluster();
+    }
     let e = economics(seed);
     if e.launch { w.note("run: the launch's settings"); }
     let params = Params { treasury, price_authority: w.pricer.pubkey(), premium_bps: e.premium_bps, protocol_fee_bps: e.protocol_fee_bps,

@@ -14,11 +14,12 @@
 //! PLAYERS pull 1 to 10 collectibles at a time. Each draw is charged the pool's
 //! price as it stands at that draw (earlier draws already removed), never more
 //! than the player's `max_unit_price`; the rest of what was paid in is refunded
-//! (`refund_pull`). Of each charge, the fee is owed to the treasury and the rest is
-//! split equally among the live positions. A position is drawn with probability
-//! (1/V) / sum(1/V) and then loses V, so every position has the same expected loss
-//! per draw and the same income. In expectation each collectible sells at its
-//! value plus the premium.
+//! (`refund_pull`). Of each charge, the fee is owed to the treasury and the rest
+//! goes to the positions in the draw: the expected value split equally, and the
+//! premium by the square root of each value (`premium_weight_of`). A position is
+//! drawn with probability (1/V) / sum(1/V) and then loses V, so every position has
+//! the same expected loss per draw, which its equal share pays for, and the
+//! premium on top.
 //!
 //! A drawn collectible becomes the player's when the draw is settled (`settle`,
 //! permissionless) and stays in custody until the player withdraws or relists it.
@@ -32,7 +33,10 @@
 //! when the player pays, and one proof yields every draw of a multi-pull. Pulls
 //! resolve in request order, and while any pull is pending the draw does not
 //! change (nothing enters, leaves or is reweighted). A pull not proven in time is
-//! drawn from a slot hash (`fulfill_fallback`), never refunded.
+//! drawn from a round of drand's public beacon fixed when it was paid
+//! (`fulfill_beacon`, `beacon.rs`), whose signature is verified on chain and is the
+//! same whoever sends it and whenever. Should the beacon itself stop, a slot hash
+//! draws the pull an hour later (`fulfill_fallback`). It is never refunded.
 //!
 //! CAPACITY: collectibles live in pages of `page_slots` slots. The root holds a
 //! Fenwick tree of page weights and each page one of slot weights, so a draw is
@@ -52,10 +56,12 @@ use solana_sha256_hasher::hashv;
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use anchor_lang::solana_program::program::{invoke, invoke_signed};
 use anchor_lang::system_program;
+use anchor_lang::compat::solana_sysvar::last_restart_slot::LastRestartSlot;
 use anchor_spl::associated_token::{get_associated_token_address, AssociatedToken};
 use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
 use core_state::CollectibleState;
 
+pub mod beacon;
 pub mod constants;
 pub mod contexts;
 pub mod core_cpi;
@@ -73,9 +79,10 @@ mod proofs;
 #[cfg(any(test, kani))]
 mod test_support;
 // Tests of the helpers and accounts, property tests of the arithmetic the proofs cover, the
-// guardian freeze's coverage, the VRF key's proof of possession and the SDK's seed vectors.
+// beacon's arithmetic against arkworks', the guardian freeze's coverage, the VRF key's proof of possession and the SDK's seed vectors.
 #[cfg(test)] mod tests;
 #[cfg(test)] mod props;
+#[cfg(test)] mod beacon_tests;
 #[cfg(test)] mod freeze_coverage;
 #[cfg(test)] mod vrf_key_possession;
 #[cfg(test)] mod seed_vectors;
@@ -294,7 +301,7 @@ pub mod vgacha {
         require!(lamports < floor, VGachaError::KeeperNotLow);
         // The rent fund's surplus goes first (take_rent_surplus, possibly in the same
         // transaction); the fees go to the keeper only once it is spent.
-        require!(rent_surplus(u64::MAX, a.rent_fund.lamports(), rent_fund_reserve(&a.config, &rent)?) == 0, VGachaError::RentSurplusFirst);
+        require!(a.rent_fund.lamports() <= rent_fund_reserve(&a.config, &rent)?, VGachaError::RentSurplusFirst);
         let amount = refill_amount(amount, a.config.keeper_allowance, a.config.fees_owed);
         require!(amount > 0, VGachaError::NoFeesOwed);
         a.config.fees_owed = a.config.fees_owed.checked_sub(amount).ok_or(VGachaError::Overflow)?;
@@ -357,7 +364,7 @@ pub mod vgacha {
     /// Return to the rent fund what the root and the pages hold above their
     /// rent-exempt minimum at the chain's current rent. Each was funded at the
     /// rent of its day, and rent falls (SIMD-0437: from 6,960 to 696 lamports a
-    /// byte, in steps; 5,080 now). Without this, what a page (about 172 KB) or
+    /// byte, in steps; 2,575 in December 2026). Without this, what a page (about 172 KB) or
     /// the root holds above its minimum could never come back. The root always
     /// gives up its excess; `remaining_accounts` holds any number of pages
     /// (writable, each once), each checked (`page_of_root`: owned by this
@@ -552,8 +559,7 @@ pub mod vgacha {
         require!(!cfg.paused, VGachaError::Paused);
         let asset = &ctx.accounts.asset;
         // The asset's own collection, which `allowed` (seeded by it) admits.
-        let collection = check_core_asset(asset, Some(&ctx.accounts.collection), &ctx.accounts.depositor.key())?;
-        require!(collection == Some(ctx.accounts.collection.key()), VGachaError::WrongCollection);
+        check_core_asset(asset, &ctx.accounts.collection.key(), &ctx.accounts.depositor.key())?;
 
         let depositor = ctx.accounts.depositor.to_account_info();
         transfer_core(
@@ -569,7 +575,7 @@ pub mod vgacha {
         pay_slot_share(cfg, &depositor, &ctx.accounts.rent_fund, &ctx.accounts.system_program)?;
         cfg.pricing_count += 1;
         open_position(&mut ctx.accounts.position, ctx.accounts.depositor.key(), asset.key(),
-            collection.unwrap_or_default(), KIND_CORE, ctx.bumps.position, accept_min);
+            ctx.accounts.collection.key(), KIND_CORE, ctx.bumps.position, accept_min);
         emit!(Deposited { asset: asset.key(), depositor: ctx.accounts.depositor.key() });
         Ok(())
     }
@@ -586,9 +592,8 @@ pub mod vgacha {
         let depositor = ctx.accounts.depositor.to_account_info();
         let authority = ctx.accounts.authority.to_account_info();
         let t = tm::TmAccounts::check(ctx.remaining_accounts, &mint.key(), &depositor.key(), &authority.key())?;
-        let meta = tm::read_metadata(&t.accounts[3].try_borrow_data()?, &mint.key())?;
-        require!(meta.verified_collection == Some(ctx.accounts.collection.key()), VGachaError::WrongCollection);
-        require!(meta.token_standard == Some(tm::TOKEN_STANDARD_PROGRAMMABLE), VGachaError::NotAPnft);
+        require!(t.meta.verified_collection == Some(ctx.accounts.collection.key()), VGachaError::WrongCollection);
+        require!(t.meta.token_standard == Some(tm::TOKEN_STANDARD_PROGRAMMABLE), VGachaError::NotAPnft);
         // One of one: the master edition exists and is Token Metadata's.
         {
             let ed = &t.accounts[4];
@@ -666,7 +671,6 @@ pub mod vgacha {
                     // Later values before it enters the draw stay at or above the entry minimum.
                     pos.accept_min = pos.accept_min.max(cfg.min_entry_value);
                 }
-                cfg.total_value = cfg.total_value.checked_add(value).ok_or(VGachaError::Overflow)?;
             }
             LIVE | LEAVING => {
                 require!(cfg.pending_requests == 0, VGachaError::DrawPending);
@@ -675,25 +679,23 @@ pub mod vgacha {
                 // Its premium weight follows the new value, so what the old one earned is carried first.
                 bank_premium(cfg, pos)?;
                 reweigh(cfg, &ctx.accounts.root, page, pos.page, pos.slot, pos.weight, weight)?;
-                cfg.total_value = cfg.total_value - old + value;
             }
-            RESTING => {
-                cfg.total_value = cfg.total_value - old + value;
+            RESTING if !rests(value, cfg) => {
                 // Back at or above the resting line: parked, so reload_parked puts it back in
                 // the draw with every check a return makes (collection still admitted,
                 // collectible not frozen or taken by its issuer, value within the bounds, and
                 // still not under the line). It entered once, so no ask or entry minimum
                 // binds it again, and any later value at or above the line lets it in.
-                if !rests(value, cfg) {
-                    cfg.resting_count = cfg.resting_count.saturating_sub(1);
-                    pos.status = PARKED;
-                    parked_started(cfg, pos, now);
-                    pos.accept_min = 0;
-                }
+                cfg.resting_count = cfg.resting_count.saturating_sub(1);
+                pos.status = PARKED;
+                parked_started(cfg, pos, now);
+                pos.accept_min = 0;
             }
-            // HELD or PARKED: not in the draw.
-            _ => cfg.total_value = cfg.total_value - old + value,
+            // Not in the draw: HELD, PARKED, or RESTING under the line still.
+            _ => {}
         }
+        // `old` is 0 for a first value.
+        cfg.total_value = cfg.total_value.checked_sub(old).and_then(|t| t.checked_add(value)).ok_or(VGachaError::TotalsMismatch)?;
         pos.value = value;
         pos.weight = weight;
         emit!(ValueSet { asset: pos.asset, old, value, status: pos.status, page: pos.page, slot: pos.slot });
@@ -821,10 +823,19 @@ pub mod vgacha {
             }
             return Ok(());
         }
+        let collectible = collectible_of(&a.asset, a.collection.as_ref(), &a.position, &a.authority.key(), ctx.remaining_accounts)?;
+        // The count it waited in (it earned nothing out of the draw).
+        match a.position.status {
+            STUCK => require!(collectible != CollectibleState::Frozen, VGachaError::StillFrozen),
+            PRICING => a.config.pricing_count = a.config.pricing_count.checked_sub(1).ok_or(VGachaError::TotalsMismatch)?,
+            PARKED => parked_ended(&mut a.config, &mut a.position),
+            HELD => a.config.held_count = a.config.held_count.saturating_sub(1),
+            // RESTING, the one status left.
+            _ => a.config.resting_count = a.config.resting_count.saturating_sub(1),
+        }
         let depositor = a.depositor.to_account_info();
-        release(&mut a.config, &a.root, a.page.as_ref(), &mut a.position, &a.asset, a.collection.as_ref(), &a.depositor_usdc.to_account_info(),
-            &a.vault, &a.authority, &a.mpl_core_program, &a.token_program, &a.system_program, depositor.clone(), depositor, 0, false, None,
-            ctx.remaining_accounts)
+        release(&mut a.config, &mut a.position, collectible, &a.asset, a.collection.as_ref(), &a.authority, &a.mpl_core_program,
+            &a.token_program, &a.system_program, &depositor, &depositor, 0, 0, ctx.remaining_accounts)
     }
 
     /// Complete a LEAVING withdrawal once no pull is pending. Permissionless (the
@@ -842,9 +853,13 @@ pub mod vgacha {
         let before = payer.lamports();
         usdc_account_of(&a.depositor_usdc, &depositor, &a.usdc_mint, &payer,
             &a.associated_token_program, &a.system_program, &a.token_program)?;
-        release(&mut a.config, &a.root, a.page.as_ref(), &mut a.position, &a.asset, a.collection.as_ref(), &a.depositor_usdc.to_account_info(),
-            &a.vault, &a.authority, &a.mpl_core_program, &a.token_program, &a.system_program, depositor, payer, before, true, a.owed.as_ref().map(|o| o.as_ref()),
-            ctx.remaining_accounts)
+        let collectible = collectible_of(&a.asset, a.collection.as_ref(), &a.position, &a.authority.key(), ctx.remaining_accounts)?;
+        let page = a.page.as_ref().ok_or(VGachaError::WrongPage)?;
+        let earned = leave_draw(&mut a.config, &a.root, page, &mut a.position)?;
+        pay_or_owe(&mut a.config, &a.token_program, &a.vault, &a.authority, &a.depositor_usdc.to_account_info(), &a.depositor.key(),
+            a.owed.as_ref().map(|o| o.as_ref()), &payer, &a.system_program.to_account_info(), earned)?;
+        release(&mut a.config, &mut a.position, collectible, &a.asset, a.collection.as_ref(), &a.authority, &a.mpl_core_program,
+            &a.token_program, &a.system_program, &depositor, &payer, before, earned, ctx.remaining_accounts)
     }
 
     /// Set aside a LEAVING withdrawal that cannot complete because the issuer blocks
@@ -866,10 +881,7 @@ pub mod vgacha {
         let keeper = a.config.keeper != Pubkey::default() && a.caller.key() == a.config.keeper;
         require!(a.config.leaving_count > 0 && (keeper || a.config.strand_due(a.position.waiting_since, now)), VGachaError::TooSoonToStrand);
         leaving_ended(&mut a.config);
-        require_live(&a.position, &a.page)?;
-        let (page_index, slot, weight) = (a.position.page, a.position.slot, a.position.weight);
-        remove(&mut a.config, &a.root, &a.page, page_index, slot, weight)?;
-        let earned = earnings_on_leaving(&mut a.position, a.config.acc_per_position, a.config.acc_per_premium_weight)?;
+        let earned = leave_draw(&mut a.config, &a.root, &a.page, &mut a.position)?;
         a.config.total_value = a.config.total_value.checked_sub(a.position.value).ok_or(VGachaError::TotalsMismatch)?;
         pay_or_owe(&mut a.config, &a.token_program, &a.vault, &a.authority, &a.depositor_usdc.to_account_info(), &a.depositor.key(),
             a.owed.as_ref().map(|o| o.as_ref()), &a.caller.to_account_info(), &a.system_program.to_account_info(), earned)?;
@@ -895,10 +907,7 @@ pub mod vgacha {
         let collectible = collectible_of(&a.asset, a.collection.as_ref(), &a.position, &a.authority.key(), ctx.remaining_accounts)?;
         require!(collectible != CollectibleState::Movable, VGachaError::CollectibleNotBlocked);
         if a.position.status == LEAVING { leaving_ended(&mut a.config); }
-        require_live(&a.position, &a.page)?;
-        let (page_index, slot, weight) = (a.position.page, a.position.slot, a.position.weight);
-        remove(&mut a.config, &a.root, &a.page, page_index, slot, weight)?;
-        let earned = earnings_on_leaving(&mut a.position, a.config.acc_per_position, a.config.acc_per_premium_weight)?;
+        let earned = leave_draw(&mut a.config, &a.root, &a.page, &mut a.position)?;
         let value = a.position.value;
         a.config.total_value = a.config.total_value.checked_sub(value).ok_or(VGachaError::TotalsMismatch)?;
         let before = a.caller.lamports();
@@ -931,10 +940,7 @@ pub mod vgacha {
         require!(a.position.status == LIVE, VGachaError::NotInDraw);
         require!(a.config.pending_requests == 0, VGachaError::DrawPending);
         require!(rests(a.position.value, &a.config), VGachaError::NotUnderRestLine);
-        require_live(&a.position, &a.page)?;
-        let (page_index, slot, weight) = (a.position.page, a.position.slot, a.position.weight);
-        remove(&mut a.config, &a.root, &a.page, page_index, slot, weight)?;
-        let earned = earnings_on_leaving(&mut a.position, a.config.acc_per_position, a.config.acc_per_premium_weight)?;
+        let earned = leave_draw(&mut a.config, &a.root, &a.page, &mut a.position)?;
         pay_or_owe(&mut a.config, &a.token_program, &a.vault, &a.authority, &a.depositor_usdc.to_account_info(), &a.depositor.key(),
             a.owed.as_ref().map(|o| o.as_ref()), &a.caller.to_account_info(), &a.system_program.to_account_info(), earned)?;
         a.position.status = RESTING;
@@ -966,14 +972,13 @@ pub mod vgacha {
         // One that cannot come back (collection no longer admitted, frozen or taken by
         // its issuer, or value outside the current bounds) goes back to its owner as
         // HELD, rather than waiting and holding back every pull (ParkedFirst).
+        let weight = weight_of(pos.value, cfg);
         let reason = if !admitted(&ctx.accounts.allowed, pos)? {
             Some(PARKED_NOT_ADMITTED)
         } else if collectible_of(&ctx.accounts.asset, ctx.accounts.collection.as_ref(), pos, &ctx.accounts.authority.key(), ctx.remaining_accounts)? != CollectibleState::Movable {
             Some(PARKED_BLOCKED)
-        } else if weight_of(pos.value, cfg).is_err() {
-            Some(PARKED_OUT_OF_BOUNDS)
         } else {
-            None
+            weight.is_err().then_some(PARKED_OUT_OF_BOUNDS)
         };
         if let Some(reason) = reason {
             pos.status = HELD;
@@ -990,7 +995,7 @@ pub mod vgacha {
             emit!(Rested { asset: pos.asset, value: pos.value, earned: 0 });
             return Ok(());
         }
-        let weight = weight_of(pos.value, cfg)?;
+        let weight = weight?;
         pos.weight = weight;
         let (page_index, slot) = insert(cfg, &ctx.accounts.root, &ctx.accounts.page, pos.asset, weight)?;
         pos.page = page_index;
@@ -1028,8 +1033,8 @@ pub mod vgacha {
     /// per pull up front; each draw is charged the price at that draw and the rest is
     /// refunded (`refund_pull`). Drawn collectibles valued at most `auto_relist_max`
     /// (0 for none) are relisted for the player at settlement. Also sets aside the
-    /// drawn positions' rent and `tip` lamports for whoever draws the pull by the
-    /// fallback. `nonce` must be the player's next `PlayerState` nonce; it also
+    /// drawn positions' rent and `tip` lamports for whoever draws the pull without a
+    /// proof. `nonce` must be the player's next `PlayerState` nonce; it also
     /// addresses the request, so concurrent players never contend for an address.
     pub fn request_pull(ctx: Context<RequestPull>, count: u8, max_unit_price: u64, nonce: u64, auto_relist_max: u64, tip: u64) -> Result<()> {
         // Refused while the guardian freeze holds.
@@ -1088,14 +1093,6 @@ pub mod vgacha {
         )?;
 
         let (recent, entries) = recent_slot_hash(&ctx.accounts.slot_hashes)?;
-        // The timeout in slots, at the pace the chain has kept this epoch.
-        let epoch_start = EpochSchedule::get()?.get_first_slot_in_epoch(clock.epoch);
-        let offset = fallback_offset(
-            cfg.fulfill_timeout_secs,
-            clock.slot.saturating_sub(epoch_start),
-            clock.unix_timestamp.saturating_sub(clock.epoch_start_timestamp),
-            entries,
-        );
         let id = cfg.next_request_id;
         let alpha = hashv(&[
             ALPHA_DOMAIN,
@@ -1124,7 +1121,7 @@ pub mod vgacha {
         req.nonce = nonce;
         req.auto_relist_max = auto_relist_max;
         req.requested_slot = clock.slot;
-        req.fallback_slot = clock.slot.checked_add(offset).ok_or(VGachaError::Overflow)?;
+        req.fallback_slot = clock.slot.checked_add(entries).ok_or(VGachaError::Overflow)?;
         req.tip = tip;
         req.fallback_window = entries;
         cfg.next_request_id += 1;
@@ -1144,10 +1141,9 @@ pub mod vgacha {
         let (id, alpha, slot) = (ctx.accounts.request.id, ctx.accounts.request.alpha, ctx.accounts.request.requested_slot);
         // Order is checked before the (costly) proof.
         require!(id == ctx.accounts.config.next_fulfill_id, VGachaError::OutOfOrder);
-        // Proofs only before the fallback slot, so the key holder cannot see the
-        // fallback's outcome and choose between the two.
-        let now = Clock::get()?.slot;
-        require!(now < ctx.accounts.request.fallback_slot, VGachaError::ProofTooLate);
+        // Proofs only within the timeout, so the key holder cannot see what the beacon
+        // would draw and choose between the two.
+        require!(ctx.accounts.request.can_be_proven(ctx.accounts.config.fulfill_timeout_secs, &Clock::get()?), VGachaError::ProofTooLate);
         let beta = ecvrf::verify(&ctx.accounts.config.vrf_public_key, &alpha, &proof).ok_or(VGachaError::BadProof)?;
         let hash = slot_hash_of(&ctx.accounts.slot_hashes, slot)?;
         let seed = seeded_beta(&beta, slot, &hash);
@@ -1158,16 +1154,48 @@ pub mod vgacha {
         Ok(())
     }
 
-    /// Draw the oldest pending pull without a proof, once its fallback slot has
-    /// passed (the bot is down or withholding the proof). Permissionless; the sender
-    /// earns the pull's `tip`. The seed is a slot hash fixed at payment
-    /// (`fallback_seed`) and unknown then. Never refunded, since a refund would let the
-    /// VRF key holder withhold proofs for the draws it dislikes.
+    /// Draw the oldest pending pull without a proof, once its time to be proven is
+    /// over (the bot is down or withholding the proof). Permissionless; the sender
+    /// earns the pull's `tip`. `signature` is drand's for the pull's round
+    /// (`beacon_round`), fixed at payment and unknown then. A round has one signature,
+    /// published for good, so the draw is the same whoever sends it and whenever.
+    /// Never refunded, since a refund would let the VRF key holder withhold proofs
+    /// for the draws it dislikes.
+    pub fn fulfill_beacon<'info>(ctx: Context<'info, FulfillBeacon<'info>>, signature: [u8; 64]) -> Result<()> {
+        // Refused while the guardian freeze holds.
+        ctx.accounts.config.not_frozen(Clock::get()?.unix_timestamp)?;
+        let req = &ctx.accounts.request;
+        let timeout = ctx.accounts.config.fulfill_timeout_secs;
+        // Order is checked before the (costly) signature.
+        require!(req.id == ctx.accounts.config.next_fulfill_id, VGachaError::OutOfOrder);
+        require!(!req.can_be_proven(timeout, &Clock::get()?), VGachaError::FallbackNotReady);
+        require!(beacon_draws(req.requested_slot, LastRestartSlot::get()?.last_restart_slot), VGachaError::BeaconUnsettled);
+        let (requested_at, round) = (req.requested_at, beacon_round(req.requested_at, timeout));
+        require!(beacon::verify(round, &signature), VGachaError::BadBeacon);
+        let beta = beacon_beta(&req.alpha, round, &signature);
+        let (id, tip) = (req.id, req.tip);
+        let a = &mut *ctx.accounts;
+        draw_request(&mut a.config, &mut a.request, &a.root, ctx.remaining_accounts, &beta)?;
+        // The sender earns the tip set aside at payment.
+        pay_lamports_up_to(&a.request.to_account_info(), &a.submitter.to_account_info(), tip)?;
+        emit!(PullDrawnBeacon { id, round, signature, requested_at, fulfill_timeout_secs: timeout });
+        Ok(())
+    }
+
+    /// Draw the oldest pending pull from a slot hash when the beacon cannot: from
+    /// BEACON_GRACE_SECS after its timeout (or after a freeze that outlasted it), or
+    /// from its fallback slot if it was paid just after a cluster restart (`beacon_draws`). Permissionless; the
+    /// sender earns the pull's `tip`. The hash is one per window of slots
+    /// (`fallback_seed`), unknown when the pull was paid.
     pub fn fulfill_fallback<'info>(ctx: Context<'info, FulfillFallback<'info>>) -> Result<()> {
         // Refused while the guardian freeze holds.
         ctx.accounts.config.not_frozen(Clock::get()?.unix_timestamp)?;
         let clock = Clock::get()?;
         let req = &ctx.accounts.request;
+        let cfg = &ctx.accounts.config;
+        let beacon_draws = beacon_draws(req.requested_slot, LastRestartSlot::get()?.last_restart_slot);
+        let opens_at = fallback_opens_at(req.requested_at, cfg.fulfill_timeout_secs, cfg.frozen_until, beacon_draws);
+        require!(clock.unix_timestamp >= opens_at, VGachaError::FallbackNotReady);
         // Seeded by a slot hash from the fallback slot on (proofs are accepted only before it).
         let (slot, hash) = fallback_seed(&ctx.accounts.slot_hashes, req.fallback_slot, clock.slot, req.fallback_window)?;
         let beta = fallback_beta(&req.alpha, slot, &hash);
@@ -1217,14 +1245,15 @@ pub mod vgacha {
         let rent_now = Rent::get()?;
         let rent = rent_now.minimum_balance(8 + Position::INIT_SPACE);
         let req_info = req.to_account_info();
+        let keep = rent_now.minimum_balance(req_info.data_len());
         let spent = before.saturating_sub(settler.lamports()).min(rent);
         let repaid = if settler.key() == depositor.key() { 0 } else {
-            repay_lamports(&req_info, &settler, spent, rent_now.minimum_balance(req_info.data_len()))?
+            repay_lamports(&req_info, &settler, spent, keep)?
         };
         // The rest goes to the depositor's wallet, or to the settler if that wallet is
         // empty and the amount would not make it rent-exempt (wallet_or).
-        let due = (rent - repaid).min(req_info.lamports().saturating_sub(rent_now.minimum_balance(req_info.data_len())));
-        pay_lamports_up_to(&req_info, wallet_or(&depositor, &settler, due)?, due)?;
+        let due = (rent - repaid).min(req_info.lamports().saturating_sub(keep));
+        repay_lamports(&req_info, wallet_or(&depositor, &settler, due)?, due, keep)?;
         let relisted = req.auto_relist_max > 0 && pos.value <= req.auto_relist_max;
         pos.waiting_since = 0;
         pos.depositor = req.player;
@@ -1281,80 +1310,39 @@ pub mod vgacha {
     }
 }
 
-/// Withdrawal logic shared by withdraw and finish_withdraw: take the position out
-/// of the draw if needed (no pull pending), pay its earnings, and return the
-/// collectible (or keep the position STUCK if frozen, or close it if gone).
-/// `payer` funds the transfer (the depositor, or whoever completes the
-/// withdrawal); when it is not the depositor, what it spent since `payer_before`
-/// is repaid from the position's rent and the rest goes to the depositor.
+/// The end of a withdrawal (withdraw, finish_withdraw), its position out of the draw
+/// and its earnings paid: return the collectible and close the position, keep it
+/// STUCK if frozen, or only close it if gone. `payer` funds the transfer (the
+/// depositor, or whoever completes the withdrawal); when it is not the depositor,
+/// what it spent since `payer_before` is repaid from the position's rent.
 #[allow(clippy::too_many_arguments)]
 fn release<'info>(
-    cfg: &mut Account<'info, Config>,
-    root: &AccountLoader<'info, Root>,
-    page: Option<&AccountLoader<'info, Page>>,
+    cfg: &mut Config,
     pos: &mut Account<'info, Position>,
+    collectible: CollectibleState,
     asset: &UncheckedAccount<'info>,
     collection: Option<&UncheckedAccount<'info>>,
-    depositor_usdc: &AccountInfo<'info>,
-    vault: &Account<'info, TokenAccount>,
     authority: &UncheckedAccount<'info>,
     mpl_core_program: &UncheckedAccount<'info>,
     token_program: &Program<'info, Token>,
     system_program: &Program<'info, System>,
-    depositor: AccountInfo<'info>,
-    payer: AccountInfo<'info>,
+    depositor: &AccountInfo<'info>,
+    payer: &AccountInfo<'info>,
     payer_before: u64,
-    third_party: bool,
-    owed: Option<&AccountInfo<'info>>,
-    remaining: &'info [AccountInfo<'info>],
+    earned: u64,
+    remaining: &[AccountInfo<'info>],
 ) -> Result<()> {
-    let collectible = collectible_of(asset, collection, pos, &authority.key(), remaining)?;
-    let mut earned = 0;
-    if in_draw(pos.status) {
-        require!(cfg.pending_requests == 0, VGachaError::DrawPending);
-        let page = page.ok_or(VGachaError::WrongPage)?;
-        require_live(pos, page)?;
-        remove(cfg, root, page, pos.page, pos.slot, pos.weight)?;
-        earned = earnings_on_leaving(pos, cfg.acc_per_position, cfg.acc_per_premium_weight)?;
-    } else if pos.status == STUCK {
-        require!(collectible != CollectibleState::Frozen, VGachaError::StillFrozen);
-    } else if pos.status == PRICING {
-        cfg.pricing_count = cfg.pricing_count.checked_sub(1).ok_or(VGachaError::TotalsMismatch)?;
-    } else if pos.status == PARKED {
-        parked_ended(cfg, pos);
-    } else if pos.status == HELD {
-        cfg.held_count = cfg.held_count.saturating_sub(1);
-    } else if pos.status == RESTING {
-        cfg.resting_count = cfg.resting_count.saturating_sub(1);
-    }
     let value = pos.value;
     cfg.total_value = cfg.total_value.checked_sub(value).ok_or(VGachaError::TotalsMismatch)?;
-    if third_party {
-        // Third-party sender: earnings the depositor's account cannot take go to Owed.
-        pay_or_owe(cfg, token_program, vault, authority, depositor_usdc, &depositor.key(), owed, &payer, &system_program.to_account_info(), earned)?;
-    } else {
-        // The depositor's own withdrawal: into the account it chose.
-        pay_from_vault(token_program, vault, depositor_usdc, authority, cfg.authority_bump, earned)?;
+    if collectible == CollectibleState::Movable {
+        send_collectible(pos.kind, &asset.to_account_info(), collection.map(|c| c.to_account_info()).as_ref(), remaining,
+            &mpl_core_program.to_account_info(), &authority.to_account_info(), depositor, payer,
+            &system_program.to_account_info(), &token_program.to_account_info(), cfg.authority_bump)?;
     }
-    match collectible {
-        CollectibleState::Movable => {
-            send_collectible(
-                pos.kind,
-                &asset.to_account_info(),
-                collection.map(|c| c.to_account_info()).as_ref(),
-                remaining,
-                &mpl_core_program.to_account_info(),
-                &authority.to_account_info(),
-                &depositor,
-                &payer,
-                &system_program.to_account_info(),
-                &token_program.to_account_info(),
-                cfg.authority_bump,
-            )?;
-            close_position(pos, &payer, &depositor, payer_before)?;
-        }
-        CollectibleState::Frozen => pos.make_stuck(),
-        CollectibleState::Gone => close_position(pos, &payer, &depositor, payer_before)?,
+    if collectible == CollectibleState::Frozen {
+        pos.make_stuck();
+    } else {
+        close_position(pos, payer, depositor, payer_before)?;
     }
     emit!(Withdrawn { asset: asset.key(), value, earned });
     Ok(())
@@ -1390,7 +1378,7 @@ fn pay_slot_share<'info>(cfg: &Config, depositor: &AccountInfo<'info>, rent_fund
     )
 }
 
-/// Draw a pending pull from `beta` (the VRF output or the fallback seed): one
+/// Draw a pending pull from `beta` (a proof's, the beacon's or the fallback's seed): one
 /// domain-separated target per draw, down the root and page trees. No tokens
 /// move; the fee stays in the vault as `fees_owed`, so nothing outside the pool
 /// can block a draw.

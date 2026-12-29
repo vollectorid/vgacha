@@ -120,7 +120,7 @@ export type FulfillFallbackAsyncInput<
   TAccountRequest extends InstructionAccountInput = InstructionAccountInput,
   TAccountSlotHashes extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  /** Anyone, once the pull's fallback slot has passed: receives the pull's tip. */
+  /** Anyone, once the fallback is open: receives the pull's tip. */
   submitter: TAccountSubmitter;
   /**
    * The pool's config (PDA `["config"]`), which names the root (has_one): holds the next
@@ -137,7 +137,7 @@ export type FulfillFallbackAsyncInput<
    * charged and the refund, and pays the tip.
    */
   request: TAccountRequest;
-  /** The SlotHashes sysvar: the draw's seed is a slot hash from it, fixed at payment. */
+  /** The SlotHashes sysvar: the draw's seed is a slot hash from it. */
   slotHashes?: TAccountSlotHashes;
 };
 
@@ -270,7 +270,7 @@ export type FulfillFallbackInput<
   TAccountRequest extends InstructionAccountInput = InstructionAccountInput,
   TAccountSlotHashes extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  /** Anyone, once the pull's fallback slot has passed: receives the pull's tip. */
+  /** Anyone, once the fallback is open: receives the pull's tip. */
   submitter: TAccountSubmitter;
   /**
    * The pool's config (PDA `["config"]`), which names the root (has_one): holds the next
@@ -287,7 +287,7 @@ export type FulfillFallbackInput<
    * charged and the refund, and pays the tip.
    */
   request: TAccountRequest;
-  /** The SlotHashes sysvar: the draw's seed is a slot hash from it, fixed at payment. */
+  /** The SlotHashes sysvar: the draw's seed is a slot hash from it. */
   slotHashes?: TAccountSlotHashes;
 };
 
@@ -414,7 +414,7 @@ export type ParsedFulfillFallbackInstruction<
 > = {
   programAddress: Address<TProgram>;
   accounts: {
-    /** Anyone, once the pull's fallback slot has passed: receives the pull's tip. */
+    /** Anyone, once the fallback is open: receives the pull's tip. */
     submitter: TAccountMetas[0];
     /**
      * The pool's config (PDA `["config"]`), which names the root (has_one): holds the next
@@ -431,7 +431,7 @@ export type ParsedFulfillFallbackInstruction<
      * charged and the refund, and pays the tip.
      */
     request: TAccountMetas[3];
-    /** The SlotHashes sysvar: the draw's seed is a slot hash from it, fixed at payment. */
+    /** The SlotHashes sysvar: the draw's seed is a slot hash from it. */
     slotHashes: TAccountMetas[4];
   };
   data: FulfillFallbackInstructionData;

@@ -62,9 +62,9 @@ verifyPull(pull, key).valid;                          // what was proven; see ch
   or `TIMEOUT` too. A pull that already landed is refused (`StaleNonce`), so
   it is never paid twice. Never build a new pull to retry, because it takes
   the next nonce and is a second paid pull.
-- `verifyPull(...).valid` is true only for what was proven. A fallback draw
-  needs the open request account and the SlotHashes sysvar (`request`,
-  `slotHashes`), and `check.checks` says what ran.
+- `verifyPull(...).valid` is true only for what was proven. A
+  fallback draw needs the open request account and the SlotHashes sysvar
+  (`request`, `slotHashes`), and `check.checks` says what ran.
 - The player signs a maximum per collectible (`plan.maxTotal` in all), and
   the unused part is refunded after the draw.
 
@@ -76,15 +76,19 @@ verifyPull(pull, key).valid;                          // what was proven; see ch
   instruction lists in `transactions` in turn, one per transaction (packed for
   `version`, 1 by default). `skipped` holds the collectibles refused
   (`[{ asset, error }]`). The many-builders take `feePayer` when another
-  wallet pays the fees.
+  wallet pays the fees. Pack your own groups with `packInstructionGroups`,
+  never by count: it keeps to the size, the accounts, the compute, the
+  instruction trace and the logs.
 - A collectible just drawn in a pull keeps its `Live`/`Leaving` status until
   settled. Claiming or withdrawing it throws `POSITION_DRAWN`, and the
   many-builders return it in `skipped`.
 - Keeper builders (finish, strand, reload, rest, evict, refund, settle,
-  reclaim, sweep, the fallback draw, refill, take_rent_surplus) return an
+  reclaim, sweep, the late draw, refill, take_rent_surplus) return an
   empty list, empty `transactions` or `null` while the program would refuse
   them, the guardian's freeze included (judged by the chain's clock), and
-  never throw for it, so they are safe to call in a loop.
+  never throw for it, so they are safe to call in a loop. The late draw also
+  reads drand's public endpoints, and throws `BEACON_UNAVAILABLE` when a round
+  is out and none gives it.
 
 ## Priority fees
 

@@ -2,22 +2,14 @@
 
 use crate::*;
 
-/// Check that `asset` is a Core AssetV1 owned by `owner`, and that `collection` is
-/// its collection (or absent if it has none). Returns the collection.
-pub(crate) fn check_core_asset(asset: &UncheckedAccount, collection: Option<&UncheckedAccount>, owner: &Pubkey) -> Result<Option<Pubkey>> {
+/// Check that `asset` is a Core AssetV1 owned by `owner` and in `collection`.
+pub(crate) fn check_core_asset(asset: &UncheckedAccount, collection: &Pubkey, owner: &Pubkey) -> Result<()> {
     require_keys_eq!(*asset.owner, MPL_CORE_ID, VGachaError::NotCoreAsset);
     let data = asset.try_borrow_data()?;
-    require!(data.len() >= 66 && data[0] == CORE_ASSET_V1_KEY, VGachaError::NotCoreAsset);
+    require!(data.len() >= 66 && data[0] == core_state::KEY_ASSET_V1, VGachaError::NotCoreAsset);
     require!(data[1..33] == owner.to_bytes(), VGachaError::NotAssetOwner);
-    let in_collection = data[33] == CORE_UA_COLLECTION;
-    match (in_collection, collection) {
-        (true, Some(c)) => {
-            require!(data[34..66] == c.key().to_bytes(), VGachaError::WrongCollection);
-            Ok(Some(c.key()))
-        }
-        (false, None) => Ok(None),
-        _ => err!(VGachaError::WrongCollection),
-    }
+    require!(data[33] == CORE_UA_COLLECTION && data[34..66] == collection.to_bytes(), VGachaError::WrongCollection);
+    Ok(())
 }
 
 /// Hand-built mpl-core `TransferV1` CPI, its accounts as Core declares them

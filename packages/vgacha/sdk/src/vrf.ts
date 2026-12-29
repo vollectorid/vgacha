@@ -1,7 +1,8 @@
 /**
  * Draw verification, with the ECVRF verifier the program runs on chain (RFC
  * 9381, ECVRF-EDWARDS25519-SHA512-TAI, suite 0x03) and the seed derivations
- * that turn a proof (or, past the timeout, a slot hash) into the draw seed.
+ * that turn a proof (or, past the timeout, a beacon round's signature or a
+ * slot hash) into the draw seed.
  * These are pure functions with no network access.
  */
 import { ed25519 } from "@noble/curves/ed25519.js";
@@ -14,6 +15,7 @@ type Pt = InstanceType<typeof Point>;
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const SEED_DOMAIN = enc("vgacha-seed-v1");
+const BEACON_DOMAIN = enc("vgacha-beacon-v1");
 const FALLBACK_DOMAIN = enc("vgacha-fallback-v1");
 
 function concat(...parts: Uint8Array[]): Uint8Array {
@@ -101,18 +103,27 @@ export function verifyProof(publicKey: Uint8Array, alpha: Uint8Array, proof: Uin
   }
 }
 
+/** 64 bytes of draw seed: `random`, numbered `number`, mixed with `input` under `domain` (the program's draw_seed). */
+function drawSeed(domain: Uint8Array, input: Uint8Array, number: bigint, random: Uint8Array): Uint8Array {
+  const half = (k: number) => sha256(concat(domain, input, u64le(number), random, Uint8Array.of(k)));
+  return concat(half(0), half(1));
+}
+
 /**
  * Draw seed of a proven pull (the program's seeded_beta). It is the VRF output
  * mixed with the hash of the slot the pull was paid in, which nobody (including
  * the VRF key holder) knew when the pull was signed.
  */
 export function seededBeta(beta: Uint8Array, slot: bigint, slotHash: Uint8Array): Uint8Array {
-  const part = (k: number) => sha256(concat(SEED_DOMAIN, beta, u64le(slot), slotHash, Uint8Array.of(k)));
-  return concat(part(0), part(1));
+  return drawSeed(SEED_DOMAIN, beta, slot, slotHash);
 }
 
-/** Draw seed of a fallback draw past the timeout (the program's fallback_beta), which is the VRF input mixed with a slot hash. */
+/** Draw seed of a pull the beacon draws (the program's beacon_beta), which is the VRF input mixed with its round's signature. */
+export function beaconBeta(alpha: Uint8Array, round: bigint, signature: Uint8Array): Uint8Array {
+  return drawSeed(BEACON_DOMAIN, alpha, round, signature);
+}
+
+/** Draw seed of a pull the fallback draws (the program's fallback_beta), which is the VRF input mixed with a slot hash. */
 export function fallbackBeta(alpha: Uint8Array, slot: bigint, slotHash: Uint8Array): Uint8Array {
-  const part = (k: number) => sha256(concat(FALLBACK_DOMAIN, alpha, u64le(slot), slotHash, Uint8Array.of(k)));
-  return concat(part(0), part(1));
+  return drawSeed(FALLBACK_DOMAIN, alpha, slot, slotHash);
 }

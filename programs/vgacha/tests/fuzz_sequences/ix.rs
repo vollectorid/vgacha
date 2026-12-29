@@ -6,7 +6,7 @@ use super::*;
 
 /// The most compute a transaction may use.
 pub const MAX_COMPUTE: u32 = 1_400_000;
-/// What the targeted tests' pulls tip the fallback's sender.
+/// What the targeted tests' pulls tip whoever draws them without a proof.
 pub const PULL_TIP: u64 = 10_000;
 
 /// Where a payout to a depositor goes, its USDC account and, when passed, its
@@ -283,6 +283,12 @@ impl World {
             slot_hashes: SLOT_HASHES }.to_account_metas(None);
         if with_pages { accounts.extend(self.page_metas()); }
         self.ix(accounts, args::FulfillPull { proof }.data())
+    }
+    /// `submitter` draws pull `id` with `signature` as its beacon round's, with every page.
+    pub fn fulfill_beacon_ix(&self, submitter: &Pubkey, id: u64, signature: [u8; 64]) -> Instruction {
+        let mut accounts = acc::FulfillBeacon { submitter: *submitter, config: self.cfg_key(), root: self.root, request: self.pull_key(id) }.to_account_metas(None);
+        accounts.extend(self.page_metas());
+        self.ix(accounts, args::FulfillBeacon { signature }.data())
     }
     /// `submitter` draws pull `id` by the fallback, with every page.
     pub fn fulfill_fallback_ix(&self, submitter: &Pubkey, id: u64) -> Instruction {

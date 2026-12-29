@@ -13,7 +13,7 @@ import {
   type TransactionSigner,
 } from "@solana/kit";
 import {
-  accountsLockedBy, estimateComputeUnits, estimateInstructionTrace, MAX_INSTRUCTION_TRACE, MAX_TRANSACTION_ACCOUNTS, PACK_COMPUTE_BUDGET, type VGachaError,
+  accountsLockedBy, estimateComputeUnits, estimateInstructionTrace, estimateLogBytes, MAX_INSTRUCTION_TRACE, MAX_LOG_BYTES, MAX_TRANSACTION_ACCOUNTS, PACK_COMPUTE_BUDGET, type VGachaError,
 } from "../src/index.js";
 
 export const hex = (b: Uint8Array | ReadonlyUint8Array) => Buffer.from(b).toString("hex");
@@ -94,13 +94,14 @@ export function wireSize(instructions: Instruction[], payer: TransactionSigner, 
 
 /** The size limit of each version. */
 export const SIZE_LIMIT = { 1: 4096, 0: 1232 } as const;
-/** What a packed transaction must keep to. Its version's size, at most 64 accounts, the compute the packers allow, and the instruction trace. */
+/** What a packed transaction must keep to. Its version's size, at most 64 accounts, the compute the packers allow, the instruction trace and the logs. */
 export function expectSendable(instructions: Instruction[], payer: TransactionSigner, version: 0 | 1) {
   expect(wireSize(instructions, payer, version)).toBeLessThanOrEqual(SIZE_LIMIT[version]);
   expect(accountsLockedBy(instructions, payer.address) + (version === 0 ? 1 : 0)).toBeLessThanOrEqual(MAX_TRANSACTION_ACCOUNTS);
   expect(estimateComputeUnits(instructions)).toBeLessThanOrEqual(PACK_COMPUTE_BUDGET);
-  // The runtime's instruction trace, with room for what a send adds (compute budget, a tip).
-  expect(estimateInstructionTrace(instructions)).toBeLessThanOrEqual(MAX_INSTRUCTION_TRACE - 3);
+  // The runtime's instruction trace and the logs it keeps, with room for what a send adds (compute budget, a tip).
+  expect(estimateInstructionTrace(instructions)).toBeLessThanOrEqual(MAX_INSTRUCTION_TRACE - (version === 0 ? 4 : 3));
+  expect(estimateLogBytes(instructions)).toBeLessThanOrEqual(MAX_LOG_BYTES - 500);
 }
 /** Batches at version 1 are never more than at version 0, since a version 1 transaction holds as much or more. */
 export const VERSIONS = [1, 0] as const;

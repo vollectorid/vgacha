@@ -147,7 +147,7 @@ fn the_pull_price_is_at_least_the_floor_and_its_fee_never_more_than_it() {
 fn the_draw_tree_reads_back_and_finds_at_every_size() {
     let mut r = Rng(0xe703_7ed1_a0b4_28db);
     for n in [1usize, 2, 8, 64, 1024, 4096] {
-        let mut tree = vec![0u64; n + 1];
+        let mut tree = vec![0u64; PAGE_CAP + 1]; // a page's, whatever its logical size
         let mut w = vec![0u64; n];
         for _ in 0..(n * 4).min(20_000) {
             let leaf = r.below(n);
@@ -454,8 +454,8 @@ fn every_vault_payout_is_one_the_solvency_proof_covers() {
     let (lib, helpers) = (include_str!("lib.rs"), include_str!("helpers.rs"));
     let expected: &[(&str, usize, usize)] = &[
         // sweep_fees, refill_keeper, claim_owed, claim, claim_many, refund_pull,
-        // the depositor's own withdrawal; and pay_or_owe's own payment.
-        ("pay_from_vault(", 7, 1),
+        // and pay_or_owe's own payment.
+        ("pay_from_vault(", 6, 1),
         // strand_leaving, evict_blocked, rest, settle, a third party's withdrawal.
         ("pay_or_owe(", 5, 0),
         // Into the vault: request_pull. Out of it: pay_from_vault.
@@ -467,7 +467,8 @@ fn every_vault_payout_is_one_the_solvency_proof_covers() {
         ("fees_owed =", 3, 0),
         // claim_owed; pay_or_owe.
         ("owed_total =", 1, 1),
-        ("earnings_on_leaving(", 5, 1),
+        // settle; leave_draw (finish_withdraw, strand_leaving, evict_blocked, rest).
+        ("earnings_on_leaving(", 1, 2),
         ("take_earnings(", 3, 0),
         ("bank_premium(", 1, 1),
         ("reset_earnings(", 3, 1),

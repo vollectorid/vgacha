@@ -140,7 +140,7 @@ describe("batches for a vault transaction", () => {
     for (const version of [0, 1] as const) {
       const plain = await getDepositManyInstructions({ rpc, depositor: vault, assets, version });
       const kept = await getDepositManyInstructions({ rpc, depositor: vault, assets, version, reserve: SQUADS_VAULT_RESERVE });
-      // At version 0 size bounds them, so the reserve splits them further. At version 1 the trace does, ten a batch either way.
+      // At version 0 size bounds them, so the reserve splits them further. At version 1 the logs do, nine a batch and eight.
       if (version === 0) expect(kept.transactions.length).toBeGreaterThan(plain.transactions.length);
       expect(kept.transactions.flat().length).toBe(plain.transactions.flat().length);
       for (const ixs of kept.transactions) {

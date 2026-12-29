@@ -3,7 +3,7 @@
 // the keepers' payouts (making no account nobody needs, and leaving a
 // collectible drawn and not settled yet alone), the page a parked collectible
 // goes back into, when a strand is due, refunds to a player's account, the
-// fallback draw of a pull paid before an upgrade grew its account (and none
+// late draw of a pull (by the beacon, or by the fallback) paid before an upgrade grew its account (and none
 // while the pool is frozen), the rent the root and pages hold above their
 // minimum going back to the rent fund in packed transactions, and the
 // keeper's refills. Packing many settlements, claims, deposits and
@@ -14,13 +14,13 @@ import { AccountRole, address, generateKeyPairSigner, type Address, type Instruc
 import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import {
   ACC_SCALE, findAllowedPda, findAuthorityPda, findPositionPda, findRentFundPda, getClaimInstructions, getEvictBlockedInstructions, getFinishWithdrawInstructions,
-  getFulfillFallbackInstructions, getPageSize, getPullRequestSize, getReclaimRentInstructions, getRefillKeeperInstructions, getRefundPullInstructions, getReloadParkedInstructions,
+  getLateDrawInstructions, getPageSize, getPullRequestSize, getReclaimRentInstructions, getRefillKeeperInstructions, getRefundPullInstructions, getReloadParkedInstructions,
   getRestInstructions, getRootSize, getStrandLeavingInstructions, getStrandParkedInstructions, getSweepFeesInstructions, getTakeRentSurplusInstructions, getWithdrawInstructions,
-  MAX_PAGES, MAX_TRANSACTION_ACCOUNTS, PositionStatus, RequestStatus, STRAND_AFTER_SECS, strandDue, tokenAccountOf, tokenAccountUsable, VGACHA_PROGRAM_ADDRESS, WEIGHT_SCALE,
+  MAX_PAGES, MAX_TRANSACTION_ACCOUNTS, parseFulfillBeaconInstruction, PositionStatus, RequestStatus, STRAND_AFTER_SECS, strandDue, tokenAccountOf, tokenAccountUsable, VGACHA_PROGRAM_ADDRESS, VGachaError, WEIGHT_SCALE,
 } from "../src/index.js";
 import { expectSendable, SIZE_LIMIT, VERSIONS, wireSize } from "./helpers.js";
 import {
-  allowedBytes, CLOCK, clockAt, coreAsset, createsAta, enc, fakeAccountsRpc, fenwick, freshAddress, NO_KEY, pageBytes, pageTree, poolWith, positionBytes, pullBytes,
+  allowedBytes, CLOCK, clockAt, coreAsset, createsAta, enc, fakeAccountsRpc, fenwick, freshAddress, LAST_RESTART_SLOT, lastRestartAt, NO_KEY, pageBytes, pageTree, poolWith, positionBytes, pullBytes,
   recordingAccountsRpc, rentOf, ROOT, rootBytes, SLOT_HASHES, slotHashes, stockedPool, tokenAccount, TREASURY, USDC,
 } from "./pool-fixture.js";
 
@@ -318,22 +318,28 @@ describe("refunding a pull", () => {
   });
 });
 
-describe("the fallback draw", () => {
-  /** A pull awaiting its draw, due by the fallback from slot 100, paid before an upgrade grew its account; the clock at slot 110 and `unix`. */
-  async function duePull(fields: Record<string, unknown> = {}, unix = 0n) {
+describe("the draw of a pull past its timeout", () => {
+  const PAID_AT = 1_798_546_392n;
+  /** The clock once the pull's round is out (its timeout and up to a round after it was paid). */
+  const OUT = PAID_AT + 91n;
+  const HOUR_LATE = PAID_AT + 90n + 3_600n;
+  /**
+   * A pull awaiting its draw, its time to be proven over at slot 100, paid before
+   * an upgrade grew its account; the clock at slot 110 and `unix`, the cluster last restarted at `restart`.
+   */
+  async function latePull({ fields = {}, unix = OUT, restart = 0n }: { fields?: Record<string, unknown>; unix?: bigint; restart?: bigint } = {}) {
     const submitter = await generateKeyPairSigner();
     const page = await freshAddress();
     const occupants = await Promise.all(Array.from({ length: 3 }, freshAddress));
     const weights = [100n, 200n, 400n].map((usd) => WEIGHT_SCALE / (usd * 1_000_000n));
     const total = weights.reduce((a, b) => a + b, 0n);
     const pageSlots = 8;
-    const accounts = await poolWith({ nextFulfillId: 4n, nextRequestId: 5n, activeCount: 3, totalWeight: total, pageSlots, ...fields });
+    const accounts = await poolWith({ nextFulfillId: 4n, nextRequestId: 5n, activeCount: 3, totalWeight: total, pageSlots, fulfillTimeoutSecs: 90n, ...fields });
     accounts.set(ROOT, { owner: VGACHA_PROGRAM_ADDRESS, data: rootBytes([page], fenwick([total], MAX_PAGES)) });
     accounts.set(page, { owner: VGACHA_PROGRAM_ADDRESS, data: pageBytes(0, occupants, { tree: pageTree(weights, pageSlots) }) });
-    // The pull: awaiting its draw, its fallback due from slot 100.
     const full = pullBytes(submitter.address, [], {
-      id: 4n, count: 2, status: RequestStatus.Awaiting, alpha: new Uint8Array(32).fill(9), requestedSlot: 90n, maxUnitPrice: 10n ** 15n, requestedCount: 2, fallbackSlot: 100n,
-      fallbackWindow: 512n,
+      id: 4n, count: 2, status: RequestStatus.Awaiting, alpha: new Uint8Array(32).fill(9), requestedAt: PAID_AT, requestedSlot: 90n, maxUnitPrice: 10n ** 15n, requestedCount: 2,
+      fallbackSlot: 100n, fallbackWindow: 512n,
     });
     expect(full.length).toBe(getPullRequestSize());
     // As paid before the last fields were appended, with the fallback window and the reserved bytes missing.
@@ -341,19 +347,26 @@ describe("the fallback draw", () => {
     accounts.set(request, { owner: VGACHA_PROGRAM_ADDRESS, data: full.subarray(0, full.length - 72) });
     // The clock at slot 110 and SlotHashes holding 110 down to 105.
     accounts.set(CLOCK, clockAt(unix, 110n));
+    accounts.set(LAST_RESTART_SLOT, lastRestartAt(restart));
     accounts.set(SLOT_HASHES, slotHashes([110n, 109n, 108n, 107n, 106n, 105n]));
     return { accounts, submitter, request, page, occupants };
   }
+  const signature = new Uint8Array(64).fill(7);
+  const beaconSignature = async () => signature;
+  const unavailable = async () => { throw new VGachaError("BEACON_UNAVAILABLE", "down"); };
 
-  it("finds and draws a pull paid before an upgrade grew its account (shorter than the layout now)", async () => {
-    const { accounts, submitter, request, page, occupants } = await duePull();
+  it("draws by the beacon, from the round fixed at payment, a pull shorter than the layout now", async () => {
+    const { accounts, submitter, request, page, occupants } = await latePull();
     const { rpc, scans } = recordingAccountsRpc(accounts);
-    const drawn = await getFulfillFallbackInstructions({ rpc, submitter });
-    expect(drawn).not.toBeNull();
+    const asked: bigint[] = [];
+    const drawn = await getLateDrawInstructions({ rpc, submitter, beaconSignature: async (round) => { asked.push(round); return signature; } });
+    expect(asked).toEqual([23_675_137n]);
+    expect(drawn!.randomness).toEqual({ how: "beacon", round: 23_675_137n, signature });
     expect(drawn!.requestId).toBe(4n);
     expect(drawn!.collectibles).toHaveLength(2);
     expect(drawn!.collectibles.every((c) => occupants.includes(c))).toBe(true);
     const ix = drawn!.instructions[0]!;
+    expect(parseFulfillBeaconInstruction(ix as never).data.signature).toEqual(signature);
     expect(ix.accounts!.some((a) => a.address === request)).toBe(true);
     expect(ix.accounts!.at(-1)!.address).toBe(page);
     // Found by its discriminator and id, not by the size of the layout now.
@@ -361,30 +374,51 @@ describe("the fallback draw", () => {
     expect(scans[0]!.some((f) => f.dataSize != null)).toBe(false);
   });
 
-  it("builds nothing while the guardian's freeze holds (the program refuses it, Frozen)", async () => {
-    const now = BigInt(Math.floor(Date.now() / 1000));
-    // Frozen for an hour: refused by the local clock, before any scan.
-    const far = await duePull({ frozenUntil: now + 3_600n }, now);
-    const first = recordingAccountsRpc(far.accounts);
-    expect(await getFulfillFallbackInstructions({ rpc: first.rpc, submitter: far.submitter })).toBeNull();
-    expect(first.scans).toHaveLength(0);
-    // Frozen for a few more seconds by the chain's clock: refused by it.
-    const near = await duePull({ frozenUntil: now + 10n }, now);
-    expect(await getFulfillFallbackInstructions({ rpc: fakeAccountsRpc(near.accounts), submitter: near.submitter })).toBeNull();
-    // The freeze over by the chain's clock: drawn.
-    const over = await duePull({ frozenUntil: now + 10n }, now + 10n);
-    expect(await getFulfillFallbackInstructions({ rpc: fakeAccountsRpc(over.accounts), submitter: over.submitter })).not.toBeNull();
+  it("keeps to the beacon for an hour, and falls back to a slot hash only then and only without its signature", async () => {
+    const early = await latePull({ unix: HOUR_LATE - 1n });
+    await expect(getLateDrawInstructions({ rpc: fakeAccountsRpc(early.accounts), submitter: early.submitter, beaconSignature: unavailable })).rejects.toThrow(/down/);
+    expect(await getLateDrawInstructions({ rpc: fakeAccountsRpc(early.accounts), submitter: early.submitter, beaconSignature: async () => null })).toBeNull();
+    const late = await latePull({ unix: HOUR_LATE });
+    const how = async (read: () => Promise<Uint8Array | null>) => (await getLateDrawInstructions({ rpc: fakeAccountsRpc(late.accounts), submitter: late.submitter, beaconSignature: read }))!.randomness.how;
+    expect(await how(beaconSignature)).toBe("beacon");
+    expect(await how(unavailable)).toBe("fallback");
+    expect(await how(async () => null)).toBe("fallback");
+    // A freeze that ended since keeps the hour for the beacon.
+    const thawed = await latePull({ unix: HOUR_LATE, fields: { frozenUntil: HOUR_LATE - 1n } });
+    await expect(getLateDrawInstructions({ rpc: fakeAccountsRpc(thawed.accounts), submitter: thawed.submitter, beaconSignature: unavailable })).rejects.toThrow(/down/);
   });
 
-  it("reads the root and SlotHashes only once the pull is due", async () => {
-    const { m } = await stockedPool({ nextFulfillId: 3n, nextRequestId: 4n });
+  it("draws by the fallback at once a pull paid near a cluster restart, asking the beacon nothing", async () => {
+    const { accounts, submitter } = await latePull({ restart: 80n });
+    const drawn = await getLateDrawInstructions({ rpc: fakeAccountsRpc(accounts), submitter, beaconSignature: unavailable });
+    expect(drawn!.randomness).toMatchObject({ how: "fallback", slot: 110n });
+  });
+
+  it("builds nothing while the guardian's freeze holds (the program refuses it, Frozen)", async () => {
+    const frozen = await latePull({ fields: { frozenUntil: OUT + 1n } });
+    const { rpc, scans } = recordingAccountsRpc(frozen.accounts);
+    expect(await getLateDrawInstructions({ rpc, submitter: frozen.submitter, beaconSignature })).toBeNull();
+    expect(scans).toHaveLength(0);
+    // The freeze over by the chain's clock: drawn.
+    const over = await latePull({ fields: { frozenUntil: OUT } });
+    expect(await getLateDrawInstructions({ rpc: fakeAccountsRpc(over.accounts), submitter: over.submitter, beaconSignature })).not.toBeNull();
+  });
+
+  it("reads the root and asks the beacon only once the pull's round is out", async () => {
+    const { m } = await stockedPool({ nextFulfillId: 3n, nextRequestId: 4n, fulfillTimeoutSecs: 90n });
     const request = await freshAddress();
-    m.set(request, { owner: VGACHA_PROGRAM_ADDRESS, data: pullBytes(await freshAddress(), [], { id: 3n, status: RequestStatus.Awaiting, fallbackSlot: 10_000n, count: 1 }) });
-    const { rpc, calls } = recordingAccountsRpc(m);
-    expect(await getFulfillFallbackInstructions({ rpc, submitter: await generateKeyPairSigner() })).toBeNull();
-    // The config and the clock, then the scan for the queue head: nothing more.
-    expect(calls.getMultipleAccounts).toBe(1);
-    expect(calls.getProgramAccounts).toBe(1);
+    m.set(LAST_RESTART_SLOT, lastRestartAt(0n));
+    m.set(request, { owner: VGACHA_PROGRAM_ADDRESS, data: pullBytes(await freshAddress(), [], { id: 3n, status: RequestStatus.Awaiting, requestedAt: PAID_AT, fallbackSlot: 10_000n, count: 1 }) });
+    const nothingYet = async (unix: bigint, slot: bigint) => {
+      m.set(CLOCK, clockAt(unix, slot));
+      const { rpc, calls } = recordingAccountsRpc(m);
+      expect(await getLateDrawInstructions({ rpc, submitter: await generateKeyPairSigner(), beaconSignature: unavailable })).toBeNull();
+      // The config, the clock and the last restart, then the scan for the queue head: nothing more.
+      expect([calls.getMultipleAccounts, calls.getProgramAccounts]).toEqual([1, 1]);
+    };
+    await nothingYet(PAID_AT + 1n, 9_000n);
+    await nothingYet(OUT - 1n, 9_000n); // still to be proven, to the last second
+    await nothingYet(OUT - 1n, 20_000n); // too late to be proven by slots, its round not out
   });
 });
 

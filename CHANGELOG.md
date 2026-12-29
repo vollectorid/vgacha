@@ -28,11 +28,44 @@ Until then, its GitHub Release and the chain hold them.
 
 Nothing yet.
 
+## v1.1.0 (2026-12-29)
+
+- Tag: [v1.1.0](https://github.com/vollectorid/vgacha/releases/tag/v1.1.0)
+- Commit: the commit tag v1.1.0 points to (`git rev-parse v1.1.0^{commit}`), written here at the next release
+- Verifiable build hash: in this version's GitHub Release (`vgacha.so.sha256`) and on chain, written here at the next release
+- Squads proposal: a proposal of the [code multisig](https://app.squads.so/squads/997cZhhaTzJoR4FPRVpk6j11xmjmD71pzFs5sHUJXdDK/home), with the upgrade, after its 7-day time lock
+- record_release: the release record on chain, written here at the next release
+- Audit: not yet externally audited (see the README's [Security and audits](README.md#security-and-audits))
+
+### Notes
+
+- **Pulls the bot does not prove in time are drawn by drand's public beacon**
+  (`fulfill_beacon`, `PullDrawnBeacon`). Paying fixes the round, the first
+  one due once the pool's timeout is over, and the program checks the round's
+  signature under the network's public key. A round has one signature, which
+  nobody knows before it is out, so the pull has one possible draw, whoever
+  sends it and whenever.
+- **What it fixes.** Until now such a pull was drawn from a slot hash that
+  changed with every window of 512 slots, so if nobody drew it for a whole
+  window, whoever waited could draw it from the next one instead. No pull was
+  ever drawn that way on mainnet.
+- **The slot hash is the last resort** (`fulfill_fallback`): only an hour after
+  the timeout, or after a freeze that outlasted it, for when drand itself is
+  down, and for pulls paid near a cluster restart, when the chain's clock runs
+  behind the world's.
+- **Proofs end the second the beacon begins**, so a missed proof costs no other
+  pull its own. The proof timeout goes up to 90 seconds (it was 180), inside
+  the time the chain keeps the slot hash a proof needs.
+- **Nothing changes in the accounts**, nor in what a pull costs or how its
+  collectibles are picked. Pulls open across the upgrade are drawn by the new
+  rules.
+- **The SDK** for this release is `@vollectorid/vgacha-sdk` 2.0.0.
+
 ## v1.0.0 (2026-12-07)
 
 - Tag: [v1.0.0](https://github.com/vollectorid/vgacha/releases/tag/v1.0.0)
-- Commit: the commit tag v1.0.0 points to (`git rev-parse v1.0.0^{commit}`), written here at the next release
-- Verifiable build hash: in this version's GitHub Release (`vgacha.so.sha256`) and on chain, written here at the next release
+- Commit: [`f8b0da9d2bed14a937196a2f518fcae41d52fdd1`](https://github.com/vollectorid/vgacha/commit/f8b0da9d2bed14a937196a2f518fcae41d52fdd1)
+- Verifiable build hash: `e13d8d8adf66217cf2d392425e00669807d420b6e3d44e3c0af5397a70645718`
 - Squads proposal: none: recorded by the deployer before the upgrade authority went to the code multisig
 - record_release: release 0, account [`99JDWDT53tTNm2AtyuhYE3ihQnppKKAAJz4xnzwtXY89`](https://explorer.solana.com/address/99JDWDT53tTNm2AtyuhYE3ihQnppKKAAJz4xnzwtXY89) (its first transaction is the record_release call)
 - Audit: not yet externally audited (see the README's [Security and audits](README.md#security-and-audits))

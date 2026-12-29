@@ -12,10 +12,10 @@ import {
 } from "@solana/kit";
 import {
   accountsLockedBy, computeUnitPriceFor, createSender, createVGachaTransactionMessage, DEFAULT_TRANSACTION_VERSION, estimateComputeUnits,
-  DEPOSIT_DISCRIMINATOR, DEPOSIT_PNFT_DISCRIMINATOR, estimateInstructionTrace, fitsInOneTransaction, MAX_INSTRUCTION_TRACE, packInstructionGroups,
+  DEPOSIT_DISCRIMINATOR, DEPOSIT_PNFT_DISCRIMINATOR, estimateInstructionTrace, estimateLogBytes, fitsInOneTransaction, MAX_INSTRUCTION_TRACE, MAX_LOG_BYTES, packInstructionGroups,
   SET_VALUE_DISCRIMINATOR, SETTLE_DISCRIMINATOR, VGACHA_PROGRAM_ADDRESS, getFulfillPullInstructionDataEncoder, isUserRejection, MAX_COMPUTE_UNITS, MAX_LOADED_DATA,
   MAX_TRANSACTION_ACCOUNTS, PACK_COMPUTE_BUDGET, priorityFeeLamportsFor, transactionSizeLimitOf, transactionSizeOf, transactionVersionFor,
-  withDataHeadroom, withHeadroom, withVersionFallback, VGachaError,
+  withDataHeadroom, withHeadroom, withVersionFallback, VGachaError, type CostedInstruction,
 } from "../src/index.js";
 import { SIZE_LIMIT } from "./helpers.js";
 import { addresses, decodeWire, fakeSendRpc, instruction, naming, simulated, versionZeroOnly } from "./send-fixture.js";
@@ -229,15 +229,19 @@ describe("what fits one transaction", () => {
   it("estimates compute from what the program's runs measured, and packs within the budget", async () => {
     const payer = await generateKeyPairSigner();
     const pull: Instruction = { programAddress: VGACHA_PROGRAM_ADDRESS, accounts: [], data: getFulfillPullInstructionDataEncoder().encode({ proof: new Uint8Array(80) }) };
-    expect(estimateComputeUnits([pull])).toBe(170_000);
-    // A fulfill costs about 166k, so CU, not bytes, bounds a version 1 transaction of them (seven fit 1.2M).
-    expect(fitsInOneTransaction(Array.from({ length: 7 }, () => pull), payer)).toBe(true);
-    expect(fitsInOneTransaction(Array.from({ length: 8 }, () => pull), payer)).toBe(false);
-    expect(7 * 170_000).toBeLessThanOrEqual(PACK_COMPUTE_BUDGET);
+    expect(estimateComputeUnits([pull])).toBe(238_000);
+    // Counted as a pull of ten, compute, not bytes, bounds a version 1 transaction of them (five fit 1.2M).
+    expect(fitsInOneTransaction(Array.from({ length: 5 }, () => pull), payer)).toBe(true);
+    expect(fitsInOneTransaction(Array.from({ length: 6 }, () => pull), payer)).toBe(false);
+    expect(5 * 238_000).toBeLessThanOrEqual(PACK_COMPUTE_BUDGET);
+    // One whose builder says what it takes is counted by that, and a copy of it keeps it.
+    const known: CostedInstruction = { ...pull, cost: { computeUnits: 158_800, trace: 1, logBytes: 640 } };
+    expect([estimateComputeUnits([{ ...known }]), estimateInstructionTrace([known]), estimateLogBytes([known])]).toEqual([158_800, 1, 640]);
+    expect(fitsInOneTransaction(Array.from({ length: 7 }, () => known), payer)).toBe(true);
     expect(withHeadroom(PACK_COMPUTE_BUDGET)).toBeLessThanOrEqual(MAX_COMPUTE_UNITS);
     // A pNFT moved through Token Metadata, and an unknown program, counted high.
-    const pnft: Instruction = { ...pull, accounts: [{ address: address("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s"), role: AccountRole.READONLY }] };
-    expect(estimateComputeUnits([pnft])).toBe(240_000);
+    const pnft: Instruction = { ...pull, data: DEPOSIT_PNFT_DISCRIMINATOR, accounts: [{ address: address("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s"), role: AccountRole.READONLY }] };
+    expect(estimateComputeUnits([pnft])).toBe(315_000);
     expect(estimateComputeUnits([instruction()])).toBe(200_000);
     expect(MAX_LOADED_DATA).toBe(64 * 1024 * 1024);
   });
@@ -290,20 +294,24 @@ describe("the instruction trace", () => {
 
   it("counts each pool instruction's worst path, a pNFT's Token Metadata apart", async () => {
     const accounts = await addresses(3);
-    expect(estimateInstructionTrace([pool("deposit", accounts)])).toBe(6);
-    expect(estimateInstructionTrace([pool("settle", accounts)])).toBe(13);
+    expect(estimateInstructionTrace([pool("deposit", accounts)])).toBe(5);
+    expect(estimateInstructionTrace([pool("settle", accounts)])).toBe(9);
     expect(estimateInstructionTrace([pool("set_value", accounts)])).toBe(1);
-    expect(estimateInstructionTrace([pool("deposit_pnft", [...accounts, "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s"])])).toBe(24);
+    expect(estimateInstructionTrace([pool("deposit_pnft", [...accounts, "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s"])])).toBe(20);
   });
 
-  it("packs twenty Core deposits into transactions the runtime takes (64 instructions counting their calls)", async () => {
+  it("packs twenty Core deposits into transactions the runtime takes (64 instructions counting their calls) with their logs whole", async () => {
     // On devnet one transaction of twenty deposits, within every other limit, failed at its seventeenth: four each.
+    // Before that its logs were cut, at 1,030 bytes a deposit of the 10,000 the runtime keeps.
     const payer = await generateKeyPairSigner();
     const accounts = await addresses(4);
     const deposits = Array.from({ length: 20 }, () => [pool("deposit", accounts)]);
     const transactions = packInstructionGroups(deposits, payer);
-    expect(transactions.map((t) => t.length)).toEqual([10, 10]);
-    for (const t of transactions) expect(estimateInstructionTrace(t)).toBeLessThanOrEqual(MAX_INSTRUCTION_TRACE - 3);
-    expect(fitsInOneTransaction(deposits.slice(0, 11).flat(), payer)).toBe(false);
+    expect(transactions.map((t) => t.length)).toEqual([9, 9, 2]);
+    for (const t of transactions) {
+      expect(estimateInstructionTrace(t)).toBeLessThanOrEqual(MAX_INSTRUCTION_TRACE - 3);
+      expect(estimateLogBytes(t)).toBeLessThan(MAX_LOG_BYTES);
+    }
+    expect(fitsInOneTransaction(deposits.slice(0, 10).flat(), payer)).toBe(false);
   });
 });

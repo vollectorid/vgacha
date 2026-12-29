@@ -35,7 +35,7 @@ use crate::errors::VGachaError;
 
 /// What Core leaves in a burned asset's account (resized to this one byte).
 const KEY_UNINITIALIZED: u8 = 0;
-const KEY_ASSET_V1: u8 = 1;
+pub(crate) const KEY_ASSET_V1: u8 = 1;
 const KEY_PLUGIN_HEADER_V1: u8 = 3;
 const KEY_PLUGIN_REGISTRY_V1: u8 = 4;
 const KEY_COLLECTION_V1: u8 = 5;

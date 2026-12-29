@@ -78,7 +78,7 @@ pub(crate) fn collectible_of(asset: &UncheckedAccount, collection: Option<&Unche
     // collection), which its freeze plugins and transfer go by. The collection
     // authority can move it to another collection while the pool holds it; the one
     // recorded at deposit would then never let it leave.
-    let current = (asset.owner == &MPL_CORE_ID && data.len() >= 66 && data[0] == CORE_ASSET_V1_KEY && data[33] == CORE_UA_COLLECTION)
+    let current = (asset.owner == &MPL_CORE_ID && data.len() >= 66 && data[0] == core_state::KEY_ASSET_V1 && data[33] == CORE_UA_COLLECTION)
         .then(|| Pubkey::try_from(&data[34..66]).map_err(|_| error!(VGachaError::CoreMalformed))).transpose()?;
     let col_data;
     let col = match current {
@@ -216,21 +216,14 @@ pub(crate) fn reweigh<'info>(
     Ok(())
 }
 
-/// Take a collectible out of its slot and free the slot.
-pub(crate) fn remove<'info>(
-    cfg: &mut Config,
-    root: &AccountLoader<'info, Root>,
-    page: &AccountLoader<'info, Page>,
-    page_index: u32,
-    slot: u16,
-    weight: u64,
-) -> Result<()> {
-    let mut root = root.load_mut()?;
-    let mut page = page.load_mut()?;
-    take_out(cfg, &mut root, &mut page, page_index, slot, weight)
+/// Take a position still in the draw out of it, its slot freed. Returns what it earned there.
+pub(crate) fn leave_draw<'info>(cfg: &mut Config, root: &AccountLoader<'info, Root>, page: &AccountLoader<'info, Page>, pos: &mut Position) -> Result<u64> {
+    require_live(pos, page)?;
+    take_out(cfg, &mut *root.load_mut()?, &mut *page.load_mut()?, pos.page, pos.slot, pos.weight)?;
+    earnings_on_leaving(pos, cfg.acc_per_position, cfg.acc_per_premium_weight)
 }
 
-/// `remove` on a root and a page already loaded (the draw holds both): the slot's
+/// Take a collectible out of its slot, on a root and a page already loaded: the slot's
 /// weight leaves the page's tree and the root's, the slot is freed, and the pool's
 /// totals follow (TotalsMismatch should they ever disagree with the tree).
 pub(crate) fn take_out(cfg: &mut Config, root: &mut Root, page: &mut Page, page_index: u32, slot: u16, weight: u64) -> Result<()> {
@@ -406,25 +399,26 @@ pub(crate) fn recent_slot_hash(account: &UncheckedAccount) -> Result<([u8; 32], 
     Ok((entry_hash(&data, 0), len as u64))
 }
 
-/// Slots from a pull's paying slot to its fallback slot: the timeout at the pace
-/// the chain has kept this epoch (`slots_elapsed` slots in `secs_elapsed`
-/// seconds), rounded up, and never under FALLBACK_MIN_PACE slots a
-/// second of timeout (a pace collapsed by a halt or a clock change), within
-/// [1, `entries`]. Capping at the SlotHashes length keeps the paying slot's hash,
-/// which the proof needs, available for as long as the proof is accepted. Before
-/// a timeout's worth of the epoch has passed (too little to measure the pace), it
-/// is `entries`.
-pub(crate) fn fallback_offset(timeout_secs: i64, slots_elapsed: u64, secs_elapsed: i64, entries: u64) -> u64 {
-    let measured = if timeout_secs > 0 && secs_elapsed >= timeout_secs {
-        let (t, s) = (timeout_secs as u128, secs_elapsed as u128);
-        // t <= s, so this is at most slots_elapsed and fits a u64.
-        let at_pace = u64::try_from((t * slots_elapsed as u128).div_ceil(s)).unwrap_or(u64::MAX);
-        // t > 0 here, and t <= MAX_FULFILL_TIMEOUT_SECS in any config.
-        at_pace.max((timeout_secs as u64).saturating_mul(FALLBACK_MIN_PACE))
-    } else {
-        entries
-    };
-    measured.clamp(1, entries.max(1))
+/// The beacon round that draws a pull not proven in time: the first one due once
+/// its timeout is over. Fixed when the pull is paid, since the timeout cannot
+/// change while a pull is pending (set_params).
+pub(crate) fn beacon_round(requested_at: i64, timeout_secs: i64) -> u64 {
+    beacon::round_at(requested_at.saturating_add(timeout_secs))
+}
+
+/// Whether the beacon draws a pull paid at `requested_slot`, given the slot the
+/// cluster last restarted at (0 for never): not one paid within
+/// RESTART_SETTLE_SLOTS of a restart, nor one a restart came after.
+pub(crate) fn beacon_draws(requested_slot: u64, last_restart_slot: u64) -> bool {
+    last_restart_slot == 0 || requested_slot.saturating_sub(last_restart_slot) >= RESTART_SETTLE_SLOTS
+}
+
+/// When the fallback may draw a pull past its fallback slot. Where the beacon
+/// draws it, BEACON_GRACE_SECS after its timeout, or after the end of a freeze
+/// that held the beacon back past it (`frozen_until`), or both would open as the
+/// freeze ends and the first sender would pick. At once where it does not.
+pub(crate) fn fallback_opens_at(requested_at: i64, timeout_secs: i64, frozen_until: i64, beacon_draws: bool) -> i64 {
+    if beacon_draws { requested_at.saturating_add(timeout_secs).max(frozen_until).saturating_add(BEACON_GRACE_SECS) } else { requested_at }
 }
 
 /// The fallback seed of a pull whose fallback slot is `first`: the hash of the
@@ -440,13 +434,7 @@ pub(crate) fn fallback_seed(account: &UncheckedAccount, first: u64, now_slot: u6
 }
 
 /// `fallback_seed` over the sysvar's bytes (u64 count, then (slot u64, hash)
-/// entries, newest first), with windows as long as the sysvar.
-#[cfg(any(test, kani))]
-pub(crate) fn fallback_seed_in(data: &[u8], first: u64, now_slot: u64) -> Result<(u64, [u8; 32])> {
-    fallback_seed_within(data, first, now_slot, u64::MAX)
-}
-
-/// `fallback_seed_in` with windows of `window` slots (the SlotHashes length the
+/// entries, newest first), with windows of `window` slots (the SlotHashes length the
 /// pull saw when paid), or fewer if the sysvar now holds fewer. Fixing the length
 /// at payment keeps window starts put while the sysvar grows on a young cluster.
 pub(crate) fn fallback_seed_within(data: &[u8], first: u64, now_slot: u64, window: u64) -> Result<(u64, [u8; 32])> {
@@ -496,12 +484,25 @@ fn entries_at_or_after(data: &[u8], len: usize, slot: u64) -> usize {
 #[inline(always)]
 fn at_or_after(s: u64, slot: u64) -> usize { (slot.wrapping_sub(s).wrapping_sub(1) >> 63) as usize }
 
-/// 64 bytes of draw seed from a fallback slot hash, the size of a VRF output.
+/// 64 bytes of draw seed, the size of a VRF output: `random`, numbered `number`,
+/// mixed with `input` under `domain`.
+fn draw_seed(domain: &[u8], input: &[u8], number: u64, random: &[u8]) -> [u8; 64] {
+    let mut seed = [0u8; 64];
+    for (half, out) in seed.chunks_exact_mut(32).enumerate() {
+        out.copy_from_slice(&hashv(&[domain, input, &number.to_le_bytes(), random, &[half as u8]]).to_bytes());
+    }
+    seed
+}
+
+/// The draw seed of a pull the beacon draws: its VRF input mixed with the
+/// signature of its round.
+pub(crate) fn beacon_beta(alpha: &[u8; 32], round: u64, signature: &[u8; beacon::BEACON_SIGNATURE_LEN]) -> [u8; 64] {
+    draw_seed(BEACON_DOMAIN, alpha, round, signature)
+}
+
+/// The draw seed of a pull the fallback draws: its VRF input mixed with a slot hash.
 pub(crate) fn fallback_beta(alpha: &[u8; 32], slot: u64, hash: &[u8; 32]) -> [u8; 64] {
-    let mut beta = [0u8; 64];
-    beta[..32].copy_from_slice(&hashv(&[FALLBACK_DOMAIN, alpha, &slot.to_le_bytes(), hash, &[0]]).to_bytes());
-    beta[32..].copy_from_slice(&hashv(&[FALLBACK_DOMAIN, alpha, &slot.to_le_bytes(), hash, &[1]]).to_bytes());
-    beta
+    draw_seed(FALLBACK_DOMAIN, alpha, slot, hash)
 }
 
 /// The hash of exactly `slot` in the SlotHashes sysvar, if it is still there.
@@ -523,10 +524,7 @@ pub(crate) fn slot_hash_in(data: &[u8], slot: u64) -> Option<[u8; 32]> {
 /// public, but the slot hash is unknown when the pull is signed, so not even the
 /// key holder can know a pull's outcome before paying for it.
 pub(crate) fn seeded_beta(beta: &[u8], slot: u64, hash: &[u8; 32]) -> [u8; 64] {
-    let mut out = [0u8; 64];
-    out[..32].copy_from_slice(&hashv(&[SEED_DOMAIN, beta, &slot.to_le_bytes(), hash, &[0]]).to_bytes());
-    out[32..].copy_from_slice(&hashv(&[SEED_DOMAIN, beta, &slot.to_le_bytes(), hash, &[1]]).to_bytes());
-    out
+    draw_seed(SEED_DOMAIN, beta, slot, hash)
 }
 
 /// The sign bit of `x`: 1 when it is negative as an i64. Opaque to the compiler
@@ -635,11 +633,7 @@ pub(crate) fn leaving_ended(cfg: &mut Config) {
 /// `to`, keeping it rent-exempt; returns what moved. Never fails for want of
 /// lamports, because the rent can change between a pull and its settlement.
 pub(crate) fn pay_lamports_up_to(from: &AccountInfo, to: &AccountInfo, amount: u64) -> Result<u64> {
-    let keep = Rent::get()?.minimum_balance(from.data_len());
-    let pay = amount.min(from.lamports().saturating_sub(keep));
-    from.sub_lamports(pay)?;
-    to.add_lamports(pay)?;
-    Ok(pay)
+    repay_lamports(from, to, amount, Rent::get()?.minimum_balance(from.data_len()))
 }
 
 /// Pay `amount` USDC from the vault to `to` (nothing if zero).
@@ -834,7 +828,8 @@ pub(crate) fn no_freed_slot_left(page_count: u32, page_slots: u32, last_used: u1
 /// What the rent fund keeps back (`take_rent_surplus` pays only above it):
 /// RENT_FUND_RESERVE_PAGES pages' rent at the current rent, the slot shares
 /// already paid by collectibles still to take a slot (PRICING, PARKED, HELD,
-/// RESTING, or drawn and unsettled), and the fund's own rent-exempt minimum.
+/// RESTING) or that a waiting pull will draw, and the fund's own rent-exempt
+/// minimum. The few drawn and not settled yet are left to the pages' margin.
 pub(crate) fn rent_fund_reserve(cfg: &Config, rent: &Rent) -> Result<u64> {
     let waiting = u64::from(cfg.pricing_count)
         .saturating_add(u64::from(cfg.parked_count))
@@ -851,18 +846,11 @@ pub(crate) fn rent_surplus(asked: u64, fund: u64, reserve: u64) -> u64 {
     asked.min(fund.saturating_sub(reserve))
 }
 
-/// What an account holding `lamports` has above `minimum`, its rent-exempt
-/// minimum: what `reclaim_rent` may take from it, leaving it exactly at the
-/// minimum; 0 for one at or under it (left as it is).
-pub(crate) fn rent_excess(lamports: u64, minimum: u64) -> u64 {
-    lamports.saturating_sub(minimum)
-}
-
 /// Move what `account` (one of this program's) holds above its rent-exempt
 /// minimum, at `rent`, to `fund`. Returns what moved; the account is left at
 /// its minimum, never under it.
 pub(crate) fn reclaim_excess(account: &AccountInfo, fund: &AccountInfo, rent: &Rent) -> Result<u64> {
-    let excess = rent_excess(account.lamports(), rent.minimum_balance(account.data_len()));
+    let excess = account.lamports().saturating_sub(rent.minimum_balance(account.data_len()));
     if excess > 0 {
         account.sub_lamports(excess)?;
         fund.add_lamports(excess)?;
@@ -904,6 +892,19 @@ pub(crate) fn account_space(disc: &[u8]) -> Option<usize> {
         (Owed::DISCRIMINATOR, 8 + Owed::INIT_SPACE),
     ];
     kinds.iter().find(|(d, _)| *d == disc).map(|(_, n)| *n)
+}
+
+/// This program's upgrade authority: the one in `program_data`, the ProgramData account
+/// `program` names, both the upgradeable loader's. None when either is anything else, or
+/// the program has none left. Read by hand (UpgradeableLoaderState: Program is tag 2 and
+/// the ProgramData's address, ProgramData is tag 3, a slot and an Option<Pubkey>), since
+/// Anchor's reader brings 57 KB of bincode and serde into the binary.
+pub(crate) fn upgrade_authority(program: &AccountInfo, program_data: &AccountInfo) -> Result<Option<Pubkey>> {
+    let (p, d) = (program.try_borrow_data()?, program_data.try_borrow_data()?);
+    let named = program.owner == &UPGRADEABLE_LOADER_ID && program_data.owner == &UPGRADEABLE_LOADER_ID
+        && p.len() >= 36 && p[..4] == [2, 0, 0, 0] && p[4..36] == program_data.key().to_bytes()
+        && d.len() >= 45 && d[..4] == [3, 0, 0, 0] && d[12] == 1;
+    Ok(named.then(|| Pubkey::new_from_array(d[13..45].try_into().unwrap())))
 }
 
 /// Whether the guardian freeze holds at `now` (Config::not_frozen).
@@ -957,7 +958,7 @@ pub(crate) fn vrf_key_alpha(pk: &[u8; 32]) -> [u8; 32] {
 }
 
 /// A VRF key the pool can use: a valid point, with a proof by its secret over
-/// `vrf_key_alpha`. A key nobody holds would leave every pull to the fallback.
+/// `vrf_key_alpha`. A key nobody holds would leave every pull to the beacon.
 pub(crate) fn vrf_key_proven(pk: &[u8; 32], proof: &[u8; crate::ecvrf::PROOF_LEN]) -> Result<()> {
     require!(crate::ecvrf::valid_public_key(pk), VGachaError::BadVrfKey);
     require!(crate::ecvrf::verify(pk, &vrf_key_alpha(pk), proof).is_some(), VGachaError::VrfKeyNotProven);

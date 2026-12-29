@@ -41,7 +41,7 @@ import {
 } from "@solana/kit";
 import { asTransactionFailure, VGachaError } from "./errors.js";
 import { VGACHA_PROGRAM_ADDRESS } from "./generated/programs/index.js";
-import { instructionFactsOf } from "./instruction-facts.js";
+import { instructionFactsOf, type CostedInstruction, type InstructionCost } from "./instruction-facts.js";
 import {
   contendedAccountsOf, DEFAULT_FEE_ESCALATION, DEFAULT_MAX_PRIORITY_FEE, DEFAULT_MIN_PRIORITY_FEE, recentPriorityFee, type PriorityFeeEstimator,
 } from "./priority-fees.js";
@@ -64,7 +64,8 @@ export const MAX_TRANSACTION_ACCOUNTS = 64;
 /**
  * The compute the many-builders allow one transaction. It is under the
  * ceiling by the headroom a send adds to what it measures (withHeadroom), so
- * a batch packed to it still lands.
+ * a batch packed to it still lands. That room also covers the proofs of a
+ * batch of draws whose check takes longer than the estimate counts.
  */
 export const PACK_COMPUTE_BUDGET = 1_200_000;
 
@@ -96,6 +97,8 @@ export type TransactionReserve = {
   computeUnits?: number;
   /** Entries of the instruction trace. */
   trace?: number;
+  /** Bytes of MAX_LOG_BYTES. */
+  logBytes?: number;
 };
 
 /**
@@ -105,22 +108,23 @@ export type TransactionReserve = {
  * instructions alone, at either version, and this keeps room for what a
  * wallet adds. Its execute locks five more accounts (the multisig, the
  * proposal, the vault transaction, the member and Squads), adds itself to the
- * trace and spent up to 110,000 compute units of its own on a batch of ten
- * deposits. Pass it as `reserve` when packing batches for a multisig's vault.
+ * trace, logs a few lines and spent up to 110,000 compute units of its own on
+ * a batch of ten deposits. Pass it as `reserve` when packing batches for a multisig's vault.
  */
-export const SQUADS_VAULT_RESERVE: Readonly<Required<TransactionReserve>> = Object.freeze({ bytes: 300, accounts: 5, computeUnits: 150_000, trace: 1 });
+export const SQUADS_VAULT_RESERVE: Readonly<Required<TransactionReserve>> = Object.freeze({ bytes: 300, accounts: 5, computeUnits: 150_000, trace: 1, logBytes: 400 });
 
 /**
  * Room for what a wallet may add to a transaction as it signs, such as the
  * guard instructions some wallets append to assert what the transaction may
  * change. A wallet that finds no room may warn the person or fail to
  * simulate it. Pass it as `reserve` when packing batches a person's wallet
- * signs. At version 1 the batches stay as they are (ten Core deposits, two
- * pNFTs). At version 0 it costs most without a lookup table, where size
+ * signs. What it appends logs after the pool's instructions, so it takes no
+ * room in the logs. At version 1 the batches stay as they are (nine Core
+ * deposits, two pNFTs). At version 0 it costs most without a lookup table, where size
  * bounds a batch: two pNFT deposits take 1,204 bytes there and 897 with the
  * pool's table, so they go one a transaction without it and two with it.
  */
-export const WALLET_RESERVE: Readonly<Required<TransactionReserve>> = Object.freeze({ bytes: 200, accounts: 2, computeUnits: 20_000, trace: 1 });
+export const WALLET_RESERVE: Readonly<Required<TransactionReserve>> = Object.freeze({ bytes: 200, accounts: 2, computeUnits: 20_000, trace: 1, logBytes: 0 });
 
 /** How much of a limit `shape` leaves free (never less than nothing). */
 const reserved = (shape: TransactionShape, limit: keyof TransactionReserve): number => Math.max(0, shape.reserve?.[limit] ?? 0);
@@ -243,8 +247,8 @@ export function transactionSizeOf(instructions: readonly Instruction[], feePayer
  * Whether these instructions fit in one transaction as `send` builds it
  * (priority fee and limits included) for the version given (1 by default):
  * within its size limit (4,096 or 1,232 bytes), at most 64 accounts, within
- * PACK_COMPUTE_BUDGET by estimateComputeUnits and within the instruction
- * trace, each less what `reserve` leaves free. The many-builders pack their
+ * PACK_COMPUTE_BUDGET by estimateComputeUnits, and within the instruction
+ * trace and the logs the runtime keeps, each less what `reserve` leaves free. The many-builders pack their
  * batches with it.
  */
 export function fitsInOneTransaction(instructions: readonly Instruction[], feePayer: TransactionSigner, shape: TransactionShape & { programAddress?: Address } = {}): boolean {
@@ -253,7 +257,8 @@ export function fitsInOneTransaction(instructions: readonly Instruction[], feePa
   const extra = version === 0 && !instructions.some((ix) => ix.programAddress === COMPUTE_BUDGET_PROGRAM) ? 1 : 0;
   if (accountsLockedBy(instructions, feePayer.address) + extra > MAX_TRANSACTION_ACCOUNTS - reserved(shape, "accounts")) return false;
   if (estimateComputeUnits(instructions, shape.programAddress) > PACK_COMPUTE_BUDGET - reserved(shape, "computeUnits")) return false;
-  if (estimateInstructionTrace(instructions, shape.programAddress) > MAX_INSTRUCTION_TRACE - TRACE_RESERVED - reserved(shape, "trace")) return false;
+  if (estimateInstructionTrace(instructions, shape.programAddress) > MAX_INSTRUCTION_TRACE - TRACE_RESERVED[version] - reserved(shape, "trace")) return false;
+  if (estimateLogBytes(instructions, shape.programAddress) > MAX_LOG_BYTES - LOG_BYTES_RESERVED - reserved(shape, "logBytes")) return false;
   const size = transactionSizeOf(instructions, feePayer, shape);
   return size != null && size <= transactionSizeLimitOf(version) - reserved(shape, "bytes");
 }
@@ -263,12 +268,14 @@ export type PackShape = TransactionShape & { programAddress?: Address };
 
 /**
  * Pack groups of instructions (each kept whole, in order) into as few
- * transactions as fit (fitsInOneTransaction checks the version's size limit,
- * 64 accounts, PACK_COMPUTE_BUDGET and the instruction trace) as createSender builds them for
- * `feePayer`, and `first` goes at the head of the first one. A group too
- * large on its own still gets a transaction of its own. At version 1 (4,096
- * bytes) compute is what bounds a batch of draws (about 166,000 units a
- * fulfill_pull, under a 1,400,000 ceiling, so seven a transaction), while at
+ * transactions as fit, as createSender builds them for `feePayer`.
+ * fitsInOneTransaction checks the version's size limit, 64 accounts,
+ * PACK_COMPUTE_BUDGET, the instruction trace and the logs. `first` goes at
+ * the head of the first one, or in one of its own when they pass a limit
+ * together. A group that leaves no room for `reserve` still goes, alone, and
+ * so does one too large on its own (`send` refuses it with TOO_LARGE). At version 1 (4,096 bytes)
+ * compute bounds a batch of draws (seven `fulfill_pull` of one collectible,
+ * five of ten), the logs one of deposits (nine Core, two pNFTs), and at
  * version 0 (1,232 bytes) it is mostly size.
  */
 export function packInstructionGroups(groups: readonly (readonly Instruction[])[], feePayer: TransactionSigner, first: readonly Instruction[] = [], shape: PackShape = {}): Instruction[][] {
@@ -277,7 +284,8 @@ export function packInstructionGroups(groups: readonly (readonly Instruction[])[
   let taken = 0;
   for (const group of groups) {
     const next = [...part, ...group];
-    if (taken && !fitsInOneTransaction(next, feePayer, shape)) {
+    // `first` and a group are parted only when the network would not take them together, room or no room.
+    if (part.length && !fitsInOneTransaction(next, feePayer, taken ? shape : { ...shape, reserve: undefined })) {
       out.push(part);
       part = [...group];
       taken = 1;
@@ -294,61 +302,82 @@ const TOKEN_METADATA = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s" as Address;
 
 /** The runtime's limit on a transaction's instruction trace: its instructions and every one they call, at any depth. */
 export const MAX_INSTRUCTION_TRACE = 64;
-/** What packing leaves of the trace for what a send adds: the compute budget's two instructions and a tip. */
-const TRACE_RESERVED = 3;
-/** A pNFT moved through Token Metadata: the transfer and its thaw, move and freeze, its token record and the destination's account. */
-const TOKEN_METADATA_TRACE = 18;
-const KNOWN_TRACE: Record<string, number> = {
-  [COMPUTE_BUDGET_PROGRAM]: 1,
-  "11111111111111111111111111111111": 1, // System
-  TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA: 1, // SPL Token
-  ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL: 7, // Associated Token Account (creating one, and what that calls)
+/** What packing leaves of the trace for what a send adds: version 0's Compute Budget instructions (three) and a tip, and at version 1 a tip and two more. */
+const TRACE_RESERVED = { 0: 4, 1: 3 } as const;
+/**
+ * The bytes of a transaction's logs the runtime keeps. It cuts the rest ("Log
+ * truncated"). The transaction still lands, but the events past the cut are
+ * in no log, so whoever reads the pool's history from them misses them.
+ */
+export const MAX_LOG_BYTES = 10_000;
+/** What packing leaves of the logs for the lines of the Compute Budget instructions and a tip. */
+const LOG_BYTES_RESERVED = 500;
+
+/**
+ * A pNFT moved through Token Metadata, over the pool's own instruction: the
+ * rule set's check, the thaw, move and freeze, the destination's token
+ * account and both token records (15 instructions measured at most, and room for two).
+ */
+const TOKEN_METADATA_COST: InstructionCost = { computeUnits: 240_000, trace: 17, logBytes: 2_650 };
+/** Other programs' instructions that go with the pool's. */
+const KNOWN_COST: Record<string, InstructionCost> = {
+  [COMPUTE_BUDGET_PROGRAM]: { computeUnits: 0, trace: 1, logBytes: 125 },
+  "11111111111111111111111111111111": { computeUnits: 1_000, trace: 1, logBytes: 110 }, // System
+  TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA: { computeUnits: 10_000, trace: 1, logBytes: 300 }, // SPL Token
+  ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL: { computeUnits: 30_000, trace: 7, logBytes: 1_300 }, // Associated Token Account (creating one, and what that calls)
 };
+/** Any other program's. */
+const UNKNOWN_COST: InstructionCost = { computeUnits: 200_000, trace: 10, logBytes: 1_000 };
+/** An instruction of the pool the table does not know (a later release's). */
+const UNKNOWN_POOL_COST: InstructionCost = { computeUnits: 60_000, trace: 10, logBytes: 1_000 };
+
+/** What an instruction takes at most: its own `cost` when its builder gave one, or else the pool's by the table generated from the IDL, and other programs' as above. */
+function costOf(ix: Instruction, programAddress: Address): InstructionCost {
+  const own = (ix as CostedInstruction).cost;
+  if (own) return own;
+  if (ix.programAddress !== programAddress) return KNOWN_COST[ix.programAddress] ?? UNKNOWN_COST;
+  const facts = instructionFactsOf(ix.data);
+  if (!facts) return UNKNOWN_POOL_COST;
+  const moved = facts.movesCollectible && (ix.accounts ?? []).some((a) => a.address === TOKEN_METADATA) ? TOKEN_METADATA_COST : null;
+  const extra = Math.max(0, (ix.accounts?.length ?? 0) - facts.accounts);
+  return {
+    computeUnits: facts.computeUnits + facts.perExtraAccount * extra + (moved?.computeUnits ?? 0),
+    trace: facts.trace + (moved?.trace ?? 0),
+    logBytes: facts.logBytes + facts.logBytesPerExtraAccount * extra + (moved?.logBytes ?? 0),
+  };
+}
+const costOfAll = (instructions: readonly Instruction[], programAddress: Address, of: keyof InstructionCost): number =>
+  instructions.reduce((total, ix) => total + costOf(ix, programAddress)[of], 0);
 
 /**
  * An upper estimate of the instruction trace these instructions take (each one
  * and every instruction it calls), for packing within MAX_INSTRUCTION_TRACE:
- * the pool's by the table generated from the IDL (each one's worst path), a
- * pNFT moved through Token Metadata 18 more, and another program's 10 unless
- * known.
+ * the pool's by the table generated from the IDL (each one's worst path) or
+ * the instruction's own `cost`, a pNFT moved through Token Metadata 17 more,
+ * and another program's 10 unless known.
  */
 export function estimateInstructionTrace(instructions: readonly Instruction[], programAddress: Address = VGACHA_PROGRAM_ADDRESS): number {
-  let total = 0;
-  for (const ix of instructions) {
-    const tm = (ix.accounts ?? []).some((a) => a.address === TOKEN_METADATA) ? TOKEN_METADATA_TRACE : 0;
-    if (ix.programAddress !== programAddress) total += (KNOWN_TRACE[ix.programAddress] ?? 10) + tm;
-    else total += (instructionFactsOf(ix.data)?.trace ?? 10) + tm;
-  }
-  return total;
+  return costOfAll(instructions, programAddress, "trace");
 }
-const KNOWN_COMPUTE: Record<string, number> = {
-  [COMPUTE_BUDGET_PROGRAM]: 0,
-  "11111111111111111111111111111111": 5_000, // System
-  TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA: 10_000, // SPL Token
-  ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL: 30_000, // Associated Token Account (creating one)
-};
 
 /**
  * An upper estimate of the compute units these instructions use, for packing
  * (a send measures the real figure), from the program's own measured runs,
- * by the table generated from the IDL. A pNFT moved through Token Metadata
- * (its accounts are in the instruction) counts 240,000, a draw (fulfill_pull,
- * fulfill_fallback) 170,000, reclaim_rent 10,000 and 2,500 a page,
- * claim_many 30,000 and 10,000 a position, any other of the pool's
- * instructions 60,000, and another program's 200,000 unless known.
+ * by the table generated from the IDL or the instruction's own `cost`. A
+ * pNFT moved through Token Metadata counts 240,000 more, and another
+ * program's instruction 200,000 unless known.
  */
 export function estimateComputeUnits(instructions: readonly Instruction[], programAddress: Address = VGACHA_PROGRAM_ADDRESS): number {
-  let total = 0;
-  for (const ix of instructions) {
-    if (ix.programAddress !== programAddress) {
-      total += KNOWN_COMPUTE[ix.programAddress] ?? 200_000;
-      continue;
-    }
-    if ((ix.accounts ?? []).some((a) => a.address === TOKEN_METADATA)) { total += 240_000; continue; }
-    const facts = instructionFactsOf(ix.data);
-    total += facts ? facts.computeUnits + facts.perExtraAccount * Math.max(0, (ix.accounts?.length ?? 0) - facts.accounts) : 60_000;
-  }
-  return total;
+  return costOfAll(instructions, programAddress, "computeUnits");
+}
+
+/**
+ * An upper estimate of the bytes these instructions log, for packing within
+ * MAX_LOG_BYTES, found as estimateComputeUnits finds the compute. Another
+ * program's instruction counts 1,000 unless known.
+ */
+export function estimateLogBytes(instructions: readonly Instruction[], programAddress: Address = VGACHA_PROGRAM_ADDRESS): number {
+  return costOfAll(instructions, programAddress, "logBytes");
 }
 
 // ------------------------------------------------------------------ wallets

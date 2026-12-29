@@ -21,7 +21,7 @@ export const VGACHA_ERROR_CODES = [
   "NO_COLLECTION", "COLLECTION_NOT_ADMITTED", "COLLECTIBLE_FROZEN", "COLLECTIBLE_LOCKED", "NOT_IN_POOL", "NOT_YOURS",
   "NOT_EARNING", "NOT_HELD", "POSITION_DRAWN", "MISSING_ACCOUNT", "USDC_ACCOUNT_UNUSABLE", "POOL_MOVED",
   "RPC_UNTRUSTED", "TIMEOUT", "TRANSACTION_EXPIRED", "SIGNING_FAILED", "REPACK_AT_V0", "TOO_LARGE", "ABORTED",
-  "HISTORY_TOO_LONG",
+  "HISTORY_TOO_LONG", "BEACON_UNAVAILABLE",
 ] as const;
 
 /** Why the SDK refused to build something, before anything was signed. */
@@ -76,8 +76,10 @@ const FRIENDLY: Partial<Record<string, string>> = {
   NotHeld: "This collectible is no longer held for this wallet. It was relisted or taken out already.",
   ExitsFirst: "Withdrawals are going through first. Pulls resume in a moment.",
   FallbackNotReady: "This pull's draw is not due yet. Try again in a few seconds.",
+  BadBeacon: "This is not the beacon's signature of the round that draws this pull.",
+  BeaconUnsettled: "This pull was paid soon after Solana restarted, so it is drawn from a slot hash instead of the beacon.",
   SeedNotReady: "This pull's draw is not ready yet. Try again in a second.",
-  ProofTooLate: "This pull is now drawn by the fallback. A moment more.",
+  ProofTooLate: "This pull is now drawn by the beacon. A moment more.",
   TooSoonToStrand: "This withdrawal is still going through normally.",
   NotGuardian: "Only the pool's guardian can pause it.",
   BelowAsk: "The pool's price for this collectible is under the least you accepted, so it stays out, and you can take it back.",

@@ -20,9 +20,15 @@ import { BPF_LOADER_UPGRADEABLE_ADDRESS, fetchPoolAccounts, findProgramDataAddre
 import type { Config, Release } from "./generated/accounts/index.js";
 import { getGuardianFreezeInstructionAsync, getGuardianPauseInstructionAsync, getRecordReleaseInstructionAsync } from "./generated/instructions/index.js";
 import { findConfigPda } from "./generated/pdas/index.js";
+import { SYSVAR_CLOCK_ADDRESS, SYSVAR_RENT_ADDRESS } from "./constants.js";
 import { decodePoolConfig } from "./pool.js";
 import { VGACHA_PROGRAM_ADDRESS, parseVGachaInstruction } from "./generated/programs/index.js";
 import { poolInstructionName } from "./instructions.js";
+import { VGachaError } from "./errors.js";
+import {
+  accountsLockedBy, estimateComputeUnits, estimateInstructionTrace, fitsInOneTransaction, MAX_INSTRUCTION_TRACE, MAX_TRANSACTION_ACCOUNTS, PACK_COMPUTE_BUDGET, SQUADS_VAULT_RESERVE,
+  transactionSizeLimitOf, transactionSizeOf, type TransactionVersionChoice,
+} from "./send.js";
 
 /** The Squads v4 program. */
 export const SQUADS_V4_PROGRAM_ADDRESS = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf" as Address;
@@ -32,8 +38,6 @@ const utf8 = getUtf8Encoder();
 const addr = getAddressDecoder();
 const addrBytes = getAddressEncoder();
 const NO_KEY = "11111111111111111111111111111111" as Address;
-const SYSVAR_RENT = "SysvarRent111111111111111111111111111111111" as Address;
-const SYSVAR_CLOCK = "SysvarC1ock11111111111111111111111111111111" as Address;
 const accountDiscriminator = (name: string) => sha256(utf8.encode(`account:${name}`) as Uint8Array).slice(0, 8);
 const DISC = {
   Multisig: accountDiscriminator("Multisig"), Proposal: accountDiscriminator("Proposal"), VaultTransaction: accountDiscriminator("VaultTransaction"),
@@ -254,11 +258,21 @@ function vaultMessage(vault: Address, instructions: readonly Instruction[]) {
  * works only where one approval meets the threshold and there is no time
  * lock (a guardian multisig: 1 of 2, no lock). Elsewhere leave `execute`
  * off and the proposal waits for the other members.
+ *
+ * Throws TOO_LARGE when they do not fit one transaction of `version` (0 by
+ * default, 1,232 bytes) paid by `member`, or when what the vault runs would
+ * not fit the transaction that executes it. Split `instructions` over
+ * several proposals then (a many-builder does it, given
+ * SQUADS_VAULT_RESERVE).
  */
 export async function getVaultProposalInstructions(args: {
   multisig: Address; member: Address; transactionIndex: bigint; instructions: readonly Instruction[]; execute?: boolean;
+  /** The version the proposal is sent at (0 by default). */
+  version?: TransactionVersionChoice;
+  /** The program the pool's instructions are for, to count what they take (default the VGacha program). */
+  programAddress?: Address;
 }): Promise<{ instructions: Instruction[]; vault: Address; transaction: Address; proposal: Address }> {
-  const { multisig, member, transactionIndex, execute = false } = args;
+  const { multisig, member, transactionIndex, execute = false, version = 0, programAddress } = args;
   const vault = await findMultisigVaultPda(multisig, 0);
   const transaction = await transactionPda(multisig, transactionIndex);
   const proposal = await proposalPda(multisig, transactionIndex);
@@ -299,6 +313,22 @@ export async function getVaultProposalInstructions(args: {
       ],
       data: SQUADS_IX.vaultTransactionExecute,
     });
+  }
+  const payer = createNoopSigner(member);
+  const fits = fitsInOneTransaction(out, payer, { version, programAddress });
+  // What the execute runs. It names the vault's accounts and carries none of their instructions' bytes, so its size is never the larger.
+  const runs = accountsLockedBy(args.instructions, vault) <= MAX_TRANSACTION_ACCOUNTS - SQUADS_VAULT_RESERVE.accounts
+    && estimateComputeUnits(args.instructions, programAddress) <= PACK_COMPUTE_BUDGET - SQUADS_VAULT_RESERVE.computeUnits
+    && estimateInstructionTrace(args.instructions, programAddress) <= MAX_INSTRUCTION_TRACE - SQUADS_VAULT_RESERVE.trace - 3; // and its three Compute Budget instructions
+  if (!fits || !runs) {
+    const size = transactionSizeOf(out, payer, { version }), limit = transactionSizeLimitOf(version), accounts = accountsLockedBy(out, member);
+    throw new VGachaError(
+      "TOO_LARGE",
+      fits
+        ? "what the vault runs does not fit the transaction that executes it (its accounts, compute or calls), so split its instructions over several proposals"
+        : `the proposal takes ${size ?? "over"} of ${limit} bytes and ${accounts} of ${MAX_TRANSACTION_ACCOUNTS} accounts at version ${version}, so split its instructions over several proposals`,
+      { context: { instructions: out, size, limit, accounts } },
+    );
   }
   return { instructions: out, vault, transaction, proposal };
 }
@@ -343,7 +373,7 @@ export async function getGuardianActionInstructions(args: {
     : await getGuardianFreezeInstructionAsync({ guardian: signer }, { programAddress });
   const plainInner: Instruction = { ...inner, accounts: inner.accounts.map((a) => ({ address: a.address, role: a.role })) };
   const transactionIndex = ms.transactionIndex + 1n;
-  const { instructions } = await getVaultProposalInstructions({ multisig, member, transactionIndex, instructions: [plainInner], execute: true });
+  const { instructions } = await getVaultProposalInstructions({ multisig, member, transactionIndex, instructions: [plainInner], execute: true, programAddress });
   return { instructions, transactionIndex, vault };
 }
 
@@ -526,7 +556,7 @@ export async function getUpgradeProposalInstructions(args: {
     programAddress: BPF_LOADER_UPGRADEABLE_ADDRESS, data: Uint8Array.of(3, 0, 0, 0),
     accounts: [
       { address: programData, role: AccountRole.WRITABLE }, { address: programAddress, role: AccountRole.WRITABLE }, { address: buffer, role: AccountRole.WRITABLE },
-      { address: spill, role: AccountRole.WRITABLE }, { address: SYSVAR_RENT, role: AccountRole.READONLY }, { address: SYSVAR_CLOCK, role: AccountRole.READONLY },
+      { address: spill, role: AccountRole.WRITABLE }, { address: SYSVAR_RENT_ADDRESS, role: AccountRole.READONLY }, { address: SYSVAR_CLOCK_ADDRESS, role: AccountRole.READONLY },
       { address: authority, role: AccountRole.READONLY_SIGNER },
     ],
   };
@@ -642,13 +672,14 @@ export type PendingChange = {
  * transactions (multisig changes) and batches, and anything not decoded is
  * kept and flagged `opaque`. Approved proposals at or below the stale index
  * are kept because they can still execute, while active ones there are
- * dropped because they can never be approved. If the RPC refuses the scan, only the latest `recent`
- * indexes are read and `partial` is true.
+ * dropped because they can never be approved. If the RPC refuses the scan, the proposals are
+ * read by index instead, the latest `recent` of them (1,000 by default, 100 to a call), and
+ * `partial` is true only when the multisig has older ones left unread.
  */
 export async function fetchPendingChanges(args: {
   rpc: Rpc<GetAccountInfoApi & GetMultipleAccountsApi & GetProgramAccountsApi>; multisig: Address; programAddress?: Address; recent?: number;
 }): Promise<{ multisig: Multisig | null; pending: PendingChange[]; partial: boolean }> {
-  const { rpc, multisig, programAddress = VGACHA_PROGRAM_ADDRESS, recent = 25 } = args;
+  const { rpc, multisig, programAddress = VGACHA_PROGRAM_ADDRESS, recent = 1000 } = args;
   const bytesOf = (a: { data: [string, string] } | null) => (a ? new Uint8Array(getBase64Encoder().encode(a.data[0])) : null);
   const { value: msInfo } = await rpc.getAccountInfo(multisig, { encoding: "base64", commitment: "confirmed" }).send();
   if (!msInfo) return { multisig: null, pending: [], partial: false };
@@ -665,14 +696,18 @@ export async function fetchPendingChanges(args: {
     }).send();
     found = all.map((a) => decodeProposal(bytesOf(a.account as never)!));
   } catch {
-    partial = true;
     const last = ms.transactionIndex;
     const first = last - BigInt(Math.min(recent, Number(last))) + 1n;
+    // Indexes start at 1: from there every proposal is read, and none is missed.
+    partial = first > 1n;
     const indexes: bigint[] = [];
     for (let i = first; i <= last; i++) indexes.push(i);
     const keys = await Promise.all(indexes.map((i) => proposalPda(multisig, i)));
-    const { value } = keys.length ? await rpc.getMultipleAccounts(keys, { encoding: "base64", commitment: "confirmed" }).send() : { value: [] };
-    found = value.flatMap((a) => { try { return a ? [decodeProposal(bytesOf(a as never)!)] : []; } catch { return []; } });
+    // getMultipleAccounts takes 100 accounts a call.
+    const chunks: Address[][] = [];
+    for (let i = 0; i < keys.length; i += 100) chunks.push(keys.slice(i, i + 100));
+    const read = await Promise.all(chunks.map((c) => rpc.getMultipleAccounts(c, { encoding: "base64", commitment: "confirmed" }).send()));
+    found = read.flatMap(({ value }) => value).flatMap((a) => { try { return a ? [decodeProposal(bytesOf(a as never)!)] : []; } catch { return []; } });
   }
   const open = found
     .filter((p) => p.multisig === multisig)

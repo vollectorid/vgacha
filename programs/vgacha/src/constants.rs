@@ -10,8 +10,6 @@ pub const UPGRADEABLE_LOADER_ID: Pubkey =
     anchor_lang::pubkey!("BPFLoaderUpgradeab1e11111111111111111111111");
 /// Metaplex Core TransferV1 instruction discriminator.
 pub(crate) const TRANSFER_V1_DISCRIMINATOR: u8 = 14;
-/// Metaplex Core AssetV1 account key.
-pub(crate) const CORE_ASSET_V1_KEY: u8 = 1;
 /// Metaplex Core update-authority tag for a collection.
 pub(crate) const CORE_UA_COLLECTION: u8 = 2;
 
@@ -39,7 +37,9 @@ pub(crate) const ALPHA_DOMAIN: &[u8] = b"vgacha-v3";
 /// Domain of the message a new VRF key proves (initialize, set_vrf_key), apart
 /// from every draw's input.
 pub(crate) const VRF_KEY_DOMAIN: &[u8] = b"vgacha-vrf-key-v1";
-/// Domain of the fallback draw (fulfill_fallback), apart from the VRF's.
+/// Domain of the beacon's draw (fulfill_beacon), apart from the VRF's.
+pub(crate) const BEACON_DOMAIN: &[u8] = b"vgacha-beacon-v1";
+/// Domain of the fallback draw (fulfill_fallback), apart from both.
 pub(crate) const FALLBACK_DOMAIN: &[u8] = b"vgacha-fallback-v1";
 /// How long new pulls may still join once a withdrawal (LEAVING) or a relisted
 /// collectible (PARKED) waits, before they are refused until the wait is over
@@ -68,8 +68,8 @@ pub const FREEZE_OPEN_SECS: i64 = 3 * 86_400;
 pub const REPRICE_GRACE_SECS: i64 = 30;
 /// The longest a reprice window lasts, from when it was opened: the grace, then
 /// the longest the pulls queued meanwhile can take to be drawn (each within
-/// MAX_FULFILL_TIMEOUT_SECS, by the fallback at worst), then 90 s for the
-/// reprices themselves. It ends by itself; the price authority ends it sooner
+/// MAX_FULFILL_TIMEOUT_SECS, or by its beacon round, due then), then over a
+/// minute for the reprices themselves. It ends by itself; the price authority ends it sooner
 /// (`end_reprice_window`) once its reprices are in.
 pub const REPRICE_HOLD_SECS: i64 = 300;
 /// How long after a reprice window ends (by itself or ended early) before the
@@ -98,18 +98,25 @@ pub const STRAND_AFTER_SECS: i64 = 600;
 /// slot shares already paid for collectibles not yet in a slot are kept on top
 /// (rent_fund_reserve); only the rest may go to the keeper (take_rent_surplus).
 pub const RENT_FUND_RESERVE_PAGES: u64 = 2;
-/// Ceiling on `fulfill_timeout_secs`, which also bounds how long one pull can hold
-/// up a withdrawal. Converted to slots at payment and capped at the SlotHashes
-/// length (fallback_offset), so the paying slot's hash, which the proof needs,
-/// stays available until the fallback can draw.
-pub const MAX_FULFILL_TIMEOUT_SECS: i64 = 180;
-/// The fewest slots a pull's fallback waits per second of timeout (fallback_offset),
-/// whatever pace the epoch's clock shows. After a cluster halt, or any change in
-/// how the Clock's timestamps are derived, the measured pace can collapse, and the
-/// fallback (whose seed the slot's leader can know) would open a few seconds after
-/// payment, before the bot can prove. Mainnet keeps 5 a second (2.5 until late 2026), so this
-/// never binds there; on a slower chain the fallback waits a little longer than the timeout.
-pub const FALLBACK_MIN_PACE: u64 = 2;
+/// Ceiling on `fulfill_timeout_secs`, which is how long one missed proof holds up
+/// the queue behind it. A proof needs the paying slot's hash, which stays in
+/// SlotHashes for 512 slots (at least 102 s at 200 ms a slot). Were proofs to end
+/// by slots well before the beacon's round is due, a missed one would use up the
+/// time of every pull paid in between, and so on down the queue, so the ceiling
+/// keeps the timeout inside those slots.
+pub const MAX_FULFILL_TIMEOUT_SECS: i64 = 90;
+/// How long after a pull's timeout, or the end of a freeze that outlasted it, only
+/// the beacon may draw it (`fallback_opens_at`). Its draw is the same whoever
+/// sends it and whenever. The fallback's changes with every window of slots, so
+/// it opens only after this, for a beacon that stopped.
+pub const BEACON_GRACE_SECS: i64 = 3_600;
+/// For how many slots after a cluster restart the pulls paid are drawn by the
+/// fallback instead of the beacon (`beacon_draws`): a day of 200 ms slots. After a
+/// halt the chain's clock lags the world's and catches up at most as fast as time
+/// passes, so until then a pull's round could be out before the pull is paid. A
+/// stall the cluster recovers from without a restart leaves no such mark: see the
+/// README's Known limits.
+pub const RESTART_SETTLE_SLOTS: u64 = 432_000;
 
 /// Slot capacity of a page account. The pool's page size (`page_slots`) is set at
 /// initialisation, a power of two up to this.

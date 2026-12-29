@@ -101,12 +101,38 @@ pub fn draw_seed(beta: &[u8], slot: u64, hash: &Hash) -> [u8; 64] {
     seed
 }
 
-/// Whether the fallback can draw, at slot `now`, a pull whose fallback slot is
+/// The draw seed of a pull the beacon draws (the program's beacon_beta): its VRF
+/// input mixed with its round and the round's signature.
+pub fn beacon_seed(alpha: &[u8; 32], round: u64, signature: &[u8; 64]) -> [u8; 64] {
+    let part = |k: u8| solana_sha256_hasher::hashv(&[b"vgacha-beacon-v1", alpha, &round.to_le_bytes(), signature, &[k]]).to_bytes();
+    [part(0), part(1)].concat().try_into().unwrap()
+}
+
+/// drand's evmnet network, as its /info gives it: when its first round was due
+/// and the seconds between rounds.
+const BEACON_GENESIS: i64 = 1_727_521_075;
+const BEACON_PERIOD: i64 = 3;
+
+/// When a round is due.
+pub fn round_due(round: u64) -> i64 { BEACON_GENESIS + (round as i64 - 1) * BEACON_PERIOD }
+
+/// The round that draws a pull paid at `requested_at`: the first due once its
+/// timeout is over.
+pub fn beacon_round(requested_at: i64, timeout: i64) -> u64 {
+    let from = requested_at + timeout;
+    ((from - BEACON_GENESIS + BEACON_PERIOD - 1) / BEACON_PERIOD) as u64 + 1
+}
+
+/// How a pull may be drawn at a moment, by the model.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Drawable { pub proof: bool, pub beacon: bool, pub fallback: bool }
+
+/// Whether the fallback has a seed, at slot `now`, for a pull whose fallback slot is
 /// `first`: `now` is past it and SlotHashes holds a hash at or after the
 /// current window's start. Windows are as long as the pull saw SlotHashes
 /// when paid (`window`), or as it holds now if fewer, min(len, max(window, 1)),
 /// the program's rule.
-pub fn fallback_ready(first: u64, now: u64, window: u64) -> bool {
+pub fn fallback_has_seed(first: u64, now: u64, window: u64) -> bool {
     now > first && {
         let w = slot_hashes_len().min(window.max(1));
         let start = first + (now - 1 - first) / w * w;
@@ -135,17 +161,27 @@ impl World {
         Pubkey::new_from_array(page.occupant[find(&page.tree, cfg.page_slots as usize, residual).0])
     }
 
-    /// Slots from payment (at `clock`) to a pull's fallback slot: the timeout at
-    /// the epoch's observed slot rate, rounded up, never under FALLBACK_MIN_PACE
-    /// a second, and clamped to 1..=SlotHashes' length (512 on mainnet). Until the
-    /// epoch is at least one timeout old, that length.
-    pub fn expected_offset(&self, clock: &Clock, timeout: i64) -> u64 {
-        let es = self.svm.get_sysvar::<EpochSchedule>();
-        let slots = clock.slot - es.get_first_slot_in_epoch(clock.epoch);
-        let secs = clock.unix_timestamp - clock.epoch_start_timestamp;
-        let len = slot_hashes_len();
-        if secs < timeout { return len; }
-        ((timeout as u64 * slots).div_ceil(secs as u64)).max(timeout as u64 * vgacha::FALLBACK_MIN_PACE).clamp(1, len)
+    /// How pull `req` may be drawn now. By its proof until its beacon round is
+    /// due, its paying slot's hash still held. After it, by the beacon, and by the
+    /// fallback an hour after its timeout, or after a freeze that ended later. A pull a cluster restart came less than a day of slots before, or
+    /// after, skips the beacon and that hour.
+    pub fn drawable(&self, req: &PullRequest) -> Drawable {
+        let clock = self.svm.get_sysvar::<Clock>();
+        let (timeout, frozen_until) = (self.config().fulfill_timeout_secs, self.config().frozen_until);
+        let restart = self.svm.get_sysvar::<LastRestartSlot>().last_restart_slot;
+        let settled = restart == 0 || req.requested_slot >= restart + 432_000;
+        let waiting = clock.slot < req.fallback_slot && clock.unix_timestamp < round_due(beacon_round(req.requested_at, timeout));
+        let open = clock.unix_timestamp >= frozen_until.max(req.requested_at + timeout) + 3_600;
+        Drawable {
+            proof: waiting && slot_hashes_at(clock.slot).get(&req.requested_slot).is_some(),
+            beacon: !waiting && settled,
+            fallback: (open || !settled) && fallback_has_seed(req.fallback_slot, clock.slot, req.fallback_window),
+        }
+    }
+
+    /// The signature that draws pull `req` by the beacon.
+    pub fn beacon_signature_of(&self, req: &PullRequest) -> [u8; 64] {
+        beacon_signature(beacon_round(req.requested_at, self.config().fulfill_timeout_secs))
     }
 
     /// Whether a strand's wait begun at `since` is over: STRAND_AFTER_SECS of the

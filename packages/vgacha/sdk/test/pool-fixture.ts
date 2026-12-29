@@ -8,15 +8,17 @@ import {
 import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import {
   findAllowedPda, findAuthorityPda, findConfigPda, findPositionPda, findRentFundPda, getAllowedCollectionEncoder, getConfigDecoder, getConfigEncoder, getPageEncoder,
-  getPageSize, getPositionEncoder, getPullRequestEncoder, getRootEncoder, MAX_PAGES, MPL_CORE_PROGRAM_ADDRESS, PositionStatus, RequestStatus, VGACHA_PROGRAM_ADDRESS,
+  getPageSize, getPositionEncoder, getPullRequestEncoder, getRootEncoder, MAX_PAGES, MPL_CORE_PROGRAM_ADDRESS, PositionStatus, RequestStatus, SYSVAR_CLOCK_ADDRESS,
+  SYSVAR_LAST_RESTART_SLOT_ADDRESS, SYSVAR_RENT_ADDRESS, SYSVAR_SLOT_HASHES_ADDRESS, VGACHA_PROGRAM_ADDRESS,
 } from "../src/index.js";
 
 export const enc = getAddressEncoder();
 const b64 = getBase64Decoder();
 export const NO_KEY = address("11111111111111111111111111111111");
-export const CLOCK = address("SysvarC1ock11111111111111111111111111111111");
-export const RENT = address("SysvarRent111111111111111111111111111111111");
-export const SLOT_HASHES = address("SysvarS1otHashes111111111111111111111111111");
+export const CLOCK = SYSVAR_CLOCK_ADDRESS;
+export const LAST_RESTART_SLOT = SYSVAR_LAST_RESTART_SLOT_ADDRESS;
+export const RENT = SYSVAR_RENT_ADDRESS;
+export const SLOT_HASHES = SYSVAR_SLOT_HASHES_ADDRESS;
 const SYSVAR_OWNER = address("Sysvar1111111111111111111111111111111111111");
 /** A program that is not the pool's (the Stake program), to own an instruction or print the pool's event bytes. */
 export const OTHER_PROGRAM = address("Stake11111111111111111111111111111111111111");
@@ -103,6 +105,13 @@ export function clockAt(unix: bigint, slot = 1n): Stored {
   new DataView(d.buffer).setBigUint64(0, slot, true);
   new DataView(d.buffer).setBigInt64(32, unix, true);
   return { owner: SYSVAR_OWNER, data: d };
+}
+
+/** The LastRestartSlot sysvar: the slot the cluster last restarted at, 0 for never. */
+export function lastRestartAt(slot: bigint): Stored {
+  const data = new Uint8Array(8);
+  new DataView(data.buffer).setBigUint64(0, slot, true);
+  return { owner: address("Sysvar1111111111111111111111111111111111111"), data };
 }
 
 /** The SlotHashes sysvar holding `slots`, newest first, with `hashes` (by default, the i-th all bytes i + 1). */

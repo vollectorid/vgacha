@@ -49,7 +49,7 @@ export type Params = {
   /** Highest value a collectible may have in the pool (USDC base units). */
   maxValue: bigint;
   /**
-   * Seconds a pull waits for its VRF proof before the fallback may draw it
+   * Seconds a pull waits for its VRF proof before its beacon round draws it
    * (60 to MAX_FULFILL_TIMEOUT_SECS).
    */
   fulfillTimeoutSecs: bigint;
@@ -89,7 +89,7 @@ export type ParamsArgs = {
   /** Highest value a collectible may have in the pool (USDC base units). */
   maxValue: number | bigint;
   /**
-   * Seconds a pull waits for its VRF proof before the fallback may draw it
+   * Seconds a pull waits for its VRF proof before its beacon round draws it
    * (60 to MAX_FULFILL_TIMEOUT_SECS).
    */
   fulfillTimeoutSecs: number | bigint;

@@ -12,7 +12,7 @@ import {
   ACC_SCALE, BPF_LOADER_UPGRADEABLE_ADDRESS, CollectibleKind, VGACHA_PROGRAM_ADDRESS, MPL_CORE_PROGRAM_ADDRESS, PositionStatus, RequestStatus, WEIGHT_SCALE,
   findAllowedPda, findAuthorityPda, findConfigPda, findOwedPda, findPositionPda, findRentFundPda, findRequestPda, findPlayerStatePda, findVaultPda,
   getClaimInstructions, getClaimManyInstructions, getClaimOwedInstructions, getDepositManyInstructions, getEndRepriceWindowInstruction,
-  getEvictBlockedInstructions, getFinishWithdrawInstructions, getFulfillFallbackInstructions, getFulfillPullInstructions, getGrowAccountInstruction,
+  getEvictBlockedInstructions, getFinishWithdrawInstructions, getFulfillPullInstructions, getGrowAccountInstruction, getLateDrawInstructions,
   getOpenRepriceWindowInstructionAsync, getOwedEncoder, getPageSize, getPullInstructions, getReclaimRentInstructions, getRefillKeeperInstructions, getTakeRentSurplusInstructions,
   getRefundPullInstructions, getRelistInstructions, getRestInstructions, getPlayerStateEncoder, getRootSize, getSetKeeperInstructionAsync, getSetValueInstructions,
   getSettleInstructions, getStrandLeavingInstructions, getStrandParkedInstructions, getSweepFeesInstructions, getTakeRentSurplusInstructionAsync,
@@ -125,7 +125,7 @@ async function world(fields: Record<string, unknown> = {}): Promise<Map<string, 
   m.set((await findOwedPda({ depositor: who.depositor }))[0], program(new Uint8Array(getOwedEncoder().encode({ depositor: who.depositor, amount: 4n * USD, bump: 255, reserved: new Uint8Array(32) }))));
   m.set((await findRentFundPda())[0], { owner: NO_KEY, data: new Uint8Array(0), lamports: rentOf(getPageSize()) * 3n });
   m.set((await findVaultPda())[0], tokenAccount(who.usdc, authority, { amount: 100n * USD }));
-  // Pulls: one drawn (S1, S2; a refund owed), one awaiting its draw, due by the fallback from slot 100.
+  // Pulls: one drawn (S1, S2; a refund owed), one awaiting its draw, hours past its timeout and slot 100.
   m.set(who.drawnRequest, program(pullBytes(who.player, [who.s1, who.s2], { id: 6n, refund: 3n * USD, price: 20n * USD })));
   m.set(who.awaitingRequest, program(pullBytes(who.player, [], {
     id: 7n, count: 2, requestedCount: 2, status: RequestStatus.Awaiting, alpha: new Uint8Array(32).fill(9), requestedSlot: 90n, maxUnitPrice: 10n ** 15n,
@@ -314,10 +314,11 @@ describe("the same keeper instructions as the JavaScript client", () => {
 
   it("fulfill_fallback: the same seed, pages and draws", async () => {
     const { rpc } = await readers({ leavingCount: 0, parkedCount: 0 });
-    const ours = await getFulfillFallbackInstructions({ rpc, submitter: signer(who.keeper) });
+    const ours = await getLateDrawInstructions({ rpc, submitter: signer(who.keeper), beaconSignature: async () => null });
     expect(ours!.instructions.map(kitView)).toEqual(g("fulfill_fallback"));
     expect(ours!.collectibles).toEqual(g("fulfill_fallback: collectibles drawn"));
-    expect([ours!.seed.slot, hex(ours!.seed.hash), ours!.plan.charged]).toEqual(g("fulfill_fallback: seed slot, seed hash, charged"));
+    if (ours!.randomness.how !== "fallback") throw new Error("drawn by the beacon, whose signature could not be had");
+    expect([ours!.randomness.slot, hex(ours!.randomness.hash), ours!.plan.charged]).toEqual(g("fulfill_fallback: seed slot, seed hash, charged"));
   });
 
   it("fulfill_pull: the proof and the pages after the named accounts", async () => {

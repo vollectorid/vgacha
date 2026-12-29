@@ -115,7 +115,7 @@ impl World {
     }
 
     /// Ends every run: no new pulls, every pending pull drawn (by proof while
-    /// accepted, otherwise by the fallback), every drawn collectible settled,
+    /// accepted, otherwise by the beacon or the fallback), every drawn collectible settled,
     /// every position withdrawn by its owner. From any state the run left,
     /// everyone must be able to exit: every collectible back in a wallet, every
     /// count at zero, and only rounding dust left in the vault. A state nobody

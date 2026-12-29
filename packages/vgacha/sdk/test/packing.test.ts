@@ -29,11 +29,10 @@ describe.each(VERSIONS)("settling a pull of ten, at version %i", (version) => {
     const request = (await generateKeyPairSigner()).address;
     accounts.set(request, { owner: VGACHA_PROGRAM_ADDRESS, data: pullBytes(player, assets) });
     const transactions = (await getSettleInstructions({ rpc: fakeAccountsRpc(accounts), request, settler, version })).transactions;
-    // Ten settles of distinct depositors do not fit in one version 0 transaction (the reason to pack
-    // them); a version 1 transaction holds all ten (their accounts and compute are within its limits).
+    // Ten settles of distinct depositors do not fit in one version 0 transaction (the reason to pack them).
+    // A version 1 transaction holds all ten, since each depositor has a USDC account to be paid in.
     if (version === 0) expect(transactions.length).toBeGreaterThan(1);
-    // At version 1 the trace bounds it: a settle can take 13 (creating a depositor's USDC account and paying it), four a transaction.
-    else expect(transactions).toHaveLength(3);
+    else expect(transactions).toHaveLength(1);
     const indexes: number[] = [];
     for (const ixs of transactions) {
       expectSendable(ixs, settler, version);
@@ -116,9 +115,9 @@ describe.each(VERSIONS)("depositing and withdrawing many collectibles, at versio
     expect(skipped.map((x) => [x.asset, x.error.code])).toEqual([[stranger, "NOT_IN_WALLET"], [nothing, "NOT_A_COLLECTIBLE"]]);
     // Twenty Core deposits pass 1,232 bytes; at version 1 they fit one transaction (bytes, accounts and compute).
     if (version === 0) expect(transactions.length).toBeGreaterThan(1);
-    // At version 1 the trace bounds it (a Core deposit takes 6 at most, ten a transaction): one transaction of
-    // twenty, within every other limit, failed on devnet at its seventeenth deposit.
-    else expect(transactions).toHaveLength(2);
+    // At version 1 the logs bound it (a Core deposit writes up to 1,030 of the 10,000 bytes the runtime keeps, nine a
+    // transaction), and the trace after them: one of twenty, within every other limit, failed on devnet at its seventeenth.
+    else expect(transactions).toHaveLength(3);
     const deposited: string[] = [];
     for (const ixs of transactions) {
       expectSendable(ixs, depositor, version);
@@ -189,7 +188,7 @@ describe("batches a person's wallet signs", () => {
     expect(transactionSizeOf(ixs, payer, shape)! + WALLET_RESERVE.bytes).toBeLessThanOrEqual(shape.version === 1 ? 4096 : 1232);
     expect(accountsLockedBy(ixs, payer.address) + (shape.version === 0 ? 1 : 0) + WALLET_RESERVE.accounts).toBeLessThanOrEqual(64);
     expect(estimateComputeUnits(ixs) + WALLET_RESERVE.computeUnits).toBeLessThanOrEqual(1_200_000);
-    expect(estimateInstructionTrace(ixs) + WALLET_RESERVE.trace).toBeLessThanOrEqual(61);
+    expect(estimateInstructionTrace(ixs) + WALLET_RESERVE.trace).toBeLessThanOrEqual(shape.version === 1 ? 61 : 60);
   };
 
   it("keep the wallet's room, and stay as they are at version 1", async () => {
@@ -199,7 +198,7 @@ describe("batches a person's wallet signs", () => {
       const plain = await getDepositManyInstructions({ rpc, depositor: owner, assets, version });
       const kept = await getDepositManyInstructions({ rpc, depositor: owner, assets, version, reserve: WALLET_RESERVE });
       expect(kept.transactions.flat()).toHaveLength(plain.transactions.flat().length);
-      // At version 1 the trace bounds them, ten a transaction either way; at version 0 size does, so the room costs batches.
+      // At version 1 the logs bound them, nine a transaction either way; at version 0 size does, so the room costs batches.
       if (version === 1) expect(kept.transactions.length).toBe(plain.transactions.length);
       else expect(kept.transactions.length).toBeGreaterThan(plain.transactions.length);
       for (const ixs of kept.transactions) leavesRoom(ixs, owner, { version });

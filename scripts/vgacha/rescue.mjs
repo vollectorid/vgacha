@@ -10,9 +10,9 @@
 // Options: --rpc <url> (default RPC_URL, else Solana's public mainnet RPC),
 // --dry-run (build and simulate, send nothing).
 //
-// finish does the bot's work for one wallet: draws paid but undrawn pulls with
-// the program's fallback (seeded by a slot hash fixed at payment, so the
-// outcome does not depend on the sender), settles drawn collectibles to the
+// finish does the bot's work for one wallet: draws paid but undrawn pulls past
+// their timeout (from the round of drand's public beacon fixed at payment, so
+// the outcome does not depend on the sender), settles drawn collectibles to the
 // player, refunds what was paid but not charged, and completes pending
 // withdrawals. The program always pays the owner, never the signer, so any
 // wallet with SOL for fees can run finish for any other wallet.
@@ -27,8 +27,8 @@ import {
 } from "./kit.mjs";
 import { signerFromFile } from "./chain.mjs";
 import {
-  ACCOUNT_OFFSETS, createMonotonicTransport, createSender, createVGachaTransactionMessage, decodePoolConfig, explainError, fetchOpenPulls, fetchPoolAccounts,
-  fetchRawAccount, findConfigPda, VGACHA_PROGRAM_ADDRESS, getClaimManyInstructions, getFinishWithdrawInstructions, getFulfillFallbackInstructions,
+  ACCOUNT_OFFSETS, beaconRoundOf, beaconRoundTime, createMonotonicTransport, createSender, createVGachaTransactionMessage, decodePoolConfig, explainError, fetchOpenPulls, fetchPoolAccounts,
+  fetchRawAccount, findConfigPda, VGACHA_PROGRAM_ADDRESS, getClaimManyInstructions, getFinishWithdrawInstructions, getLateDrawInstructions,
   getRefundPullInstructions, getSettleInstructions, getWithdrawInstructions, PositionStatus, programErrorFromLogs, RequestStatus,
 } from "./sdk.mjs";
 
@@ -97,7 +97,7 @@ async function status(wallet) {
   console.log(`\nOpen pulls: ${pulls.length || "none"}`);
   for (const { address, data: r } of pulls) {
     if (r.status === RequestStatus.Awaiting) {
-      const due = Number(r.requestedAt) + Number(config.fulfillTimeoutSecs);
+      const due = Number(beaconRoundTime(beaconRoundOf(r, config)));
       console.log(`  pull ${r.id} (${address}): paid, not drawn yet; ${now > due ? "anyone can draw it now: finish" : `anyone can draw it from ${new Date(due * 1000).toISOString()} if the bot has not`}`);
     } else {
       const open = Array.from({ length: Number(r.count) }, (_, i) => i).filter((i) => !r.draws[i].settled);
@@ -121,9 +121,9 @@ async function finish(wallet) {
   for (let i = 0; i < 200; i++) {
     const waiting = (await pullsOf(wallet)).filter(({ data: r }) => r.status === RequestStatus.Awaiting);
     if (!waiting.length) break;
-    const built = await getFulfillFallbackInstructions({ rpc, submitter: signer, programAddress });
+    const built = await getLateDrawInstructions({ rpc, submitter: signer, programAddress });
     if (!built) { console.log(`  pull ${waiting[0].data.id} is not due yet (or its turn has not come): run finish again in a minute`); break; }
-    await send(`draw pull ${built.requestId} by the fallback`, built.instructions);
+    await send(`draw pull ${built.requestId} past its timeout, by the ${built.randomness.how}`, built.instructions);
     if (dryRun) break;
   }
   // 2. Drawn pulls: settle each collectible to the player, then refund.

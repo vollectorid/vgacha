@@ -100,6 +100,12 @@ export const PRICE_CHECK_CYCLE_SECS = 604_800n;
  * last unpause and the end of the last freeze (strandDue).
  */
 export const STRAND_AFTER_SECS = 600n;
+/** The longest proof timeout the program takes (its MAX_FULFILL_TIMEOUT_SECS). */
+export const MAX_FULFILL_TIMEOUT_SECS = 90n;
+/** How long after a pull's timeout, or a freeze that outlasted it, only the beacon draws it, before the fallback may (the program's BEACON_GRACE_SECS). */
+export const BEACON_GRACE_SECS = 3_600n;
+/** For how many slots after a cluster restart the pulls paid are drawn by the fallback instead of the beacon (the program's RESTART_SETTLE_SLOTS). */
+export const RESTART_SETTLE_SLOTS = 432_000n;
 /** The most positions one claim_many may take (the program's MAX_CLAIM_BATCH). */
 export const MAX_CLAIM_BATCH = 32;
 
@@ -124,3 +130,7 @@ export const MPL_CORE_PROGRAM_ADDRESS: Address = address("CoREENxT6tW1HoK8ypY1Sx
 export const TOKEN_METADATA_PROGRAM_ADDRESS: Address = address("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
 export const TOKEN_AUTH_RULES_PROGRAM_ADDRESS: Address = address("auth9SigNpDKz4sJJ1DfCTuZrZNSAgh9sFD3rboVmgg");
 export const SYSVAR_INSTRUCTIONS_ADDRESS: Address = address("Sysvar1nstructions1111111111111111111111111");
+export const SYSVAR_CLOCK_ADDRESS: Address = address("SysvarC1ock11111111111111111111111111111111");
+export const SYSVAR_RENT_ADDRESS: Address = address("SysvarRent111111111111111111111111111111111");
+export const SYSVAR_SLOT_HASHES_ADDRESS: Address = address("SysvarS1otHashes111111111111111111111111111");
+export const SYSVAR_LAST_RESTART_SLOT_ADDRESS: Address = address("SysvarLastRestartS1ot1111111111111111111111");

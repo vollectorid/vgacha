@@ -43,11 +43,11 @@ pub struct Initialize<'info> {
     pub system_program: Program<'info, System>,
     /// Only the upgrade authority may initialise, so nobody can front-run the
     /// deployment with their own VRF key and themselves as admin.
-    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ VGachaError::NotUpgradeAuthority)]
     pub program: Program<'info, crate::program::Vgacha>,
     /// This program's ProgramData account: its upgrade authority must be the admin.
-    #[account(constraint = program_data.upgrade_authority_address == Some(admin.key()) @ VGachaError::NotUpgradeAuthority)]
-    pub program_data: Box<Account<'info, ProgramData>>,
+    /// CHECK: read by `upgrade_authority`, which checks its owner, layout and address.
+    #[account(constraint = upgrade_authority(&program, &program_data)? == Some(admin.key()) @ VGachaError::NotUpgradeAuthority)]
+    pub program_data: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
@@ -694,11 +694,11 @@ pub struct FulfillPull<'info> {
     pub slot_hashes: UncheckedAccount<'info>,
 }
 
-/// The oldest pending pull, drawn without a proof after its fallback slot. It takes the
-/// accounts `fulfill_pull` takes, and the sender is paid the tip.
+/// The oldest pending pull, drawn from its beacon round once its proof is too late. The
+/// sender is paid the tip.
 #[derive(Accounts)]
-pub struct FulfillFallback<'info> {
-    /// Anyone, once the pull's fallback slot has passed: receives the pull's tip.
+pub struct FulfillBeacon<'info> {
+    /// Anyone, once the pull's round is out: receives the pull's tip.
     #[account(mut)]
     pub submitter: Signer<'info>,
     /// The pool's config (PDA `["config"]`), which names the root (has_one): holds the next
@@ -713,7 +713,28 @@ pub struct FulfillFallback<'info> {
     /// charged and the refund, and pays the tip.
     #[account(mut, seeds = [PULL_SEED, request.player.as_ref(), &request.nonce.to_le_bytes()], bump = request.bump)]
     pub request: Box<Account<'info, PullRequest>>,
-    /// The SlotHashes sysvar: the draw's seed is a slot hash from it, fixed at payment.
+}
+
+/// The oldest pending pull, drawn from a slot hash when neither a proof nor the beacon drew
+/// it. It takes the accounts `fulfill_pull` takes, and the sender is paid the tip.
+#[derive(Accounts)]
+pub struct FulfillFallback<'info> {
+    /// Anyone, once the fallback is open: receives the pull's tip.
+    #[account(mut)]
+    pub submitter: Signer<'info>,
+    /// The pool's config (PDA `["config"]`), which names the root (has_one): holds the next
+    /// pull to draw, and its totals follow the draws.
+    #[account(mut, seeds = [CONFIG_SEED], bump = config.bump, has_one = root)]
+    pub config: Box<Account<'info, Config>>,
+    /// The draw's root, the one the config names: the drawn collectibles leave it. Every page
+    /// the draws land on follows, writable, in the remaining accounts.
+    #[account(mut)]
+    pub root: AccountLoader<'info, Root>,
+    /// The oldest pending pull (PDA `["pull", player, nonce]`): records the draws, the amount
+    /// charged and the refund, and pays the tip.
+    #[account(mut, seeds = [PULL_SEED, request.player.as_ref(), &request.nonce.to_le_bytes()], bump = request.bump)]
+    pub request: Box<Account<'info, PullRequest>>,
+    /// The SlotHashes sysvar: the draw's seed is a slot hash from it.
     /// CHECK: the SlotHashes sysvar (also checked in fallback_seed).
     #[account(address = crate::helpers::SLOT_HASHES_ID @ VGachaError::BadSysvar)]
     pub slot_hashes: UncheckedAccount<'info>,
@@ -839,11 +860,11 @@ pub struct RecordRelease<'info> {
               seeds = [RELEASE_SEED, &config.release_count.to_le_bytes()], bump)]
     pub release: Box<Account<'info, Release>>,
     /// This program, whose ProgramData account must be `program_data`.
-    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ VGachaError::NotUpgradeAuthority)]
     pub program: Program<'info, crate::program::Vgacha>,
     /// This program's ProgramData account: its upgrade authority must be the signer.
-    #[account(constraint = program_data.upgrade_authority_address == Some(authority.key()) @ VGachaError::NotUpgradeAuthority)]
-    pub program_data: Box<Account<'info, ProgramData>>,
+    /// CHECK: read by `upgrade_authority`, which checks its owner, layout and address.
+    #[account(constraint = upgrade_authority(&program, &program_data)? == Some(authority.key()) @ VGachaError::NotUpgradeAuthority)]
+    pub program_data: UncheckedAccount<'info>,
     /// The loader buffer the upgrade deploys from: the upgradeable loader's, with the signer
     /// as its authority; its code must hash to `binary_hash`.
     /// CHECK: a loader buffer of the upgrade authority, checked and hashed in record_release.

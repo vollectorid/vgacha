@@ -1,23 +1,23 @@
-// A keeper anyone can run beside the pool's own bot. It draws by the fallback
-// any pull left past its timeout, settles drawn pulls and pays back what they
-// were not charged, completes withdrawals waiting for a draw (or sets aside
-// one that cannot complete), puts relisted collectibles back into the draw
-// (or returns one that cannot go back to its owner), takes out of the draw
-// any collectible its issuer froze, moved or burned, rests those valued under
-// the resting line, sweeps the protocol's fees to its treasury and, once a
-// day, returns the rent the root and the pages hold above their minimum to
-// the pool's rent fund.
-// Every payment goes where the program says, never to the keeper. It pays the
-// network fees, the rent (about 0.002 SOL, the depositor's to keep) of a
-// depositor's USDC account an eviction, a rest or a set-aside withdrawal has
-// to create to pay earnings into, and fronts a new page's rent when a reload
-// needs one (repaid by the program in the same transaction).
+// A keeper anyone can run beside the pool's own bot. It draws any pull left
+// past its timeout, from drand's public beacon, settles drawn pulls and pays
+// back what they were not charged, completes withdrawals waiting for a draw
+// (or sets aside one that cannot complete), puts relisted collectibles back
+// into the draw (or returns one that cannot go back to its owner), takes out
+// of the draw any collectible its issuer froze, moved or burned, rests those
+// valued under the resting line, sweeps the protocol's fees to its treasury
+// and, once a day, returns the rent the root and the pages hold above their
+// minimum to the pool's rent fund. Every payment goes where the program says,
+// never to the keeper. It pays the network fees, the rent (about 0.002 SOL,
+// the depositor's to keep) of a depositor's USDC account an eviction, a rest
+// or a set-aside withdrawal has to create to pay earnings into, and fronts a
+// new page's rent when a reload needs one (repaid by the program in the same
+// transaction).
 //   RPC_URL=https://... WS_URL=wss://... KEYPAIR=./keeper.json node examples/keeper.ts
 import { readFileSync } from "node:fs";
 import { createKeyPairSignerFromBytes, createSolanaRpc, createSolanaRpcSubscriptions } from "@solana/kit";
 import {
   createSender, explainError, fetchOpenPulls, fetchPool, fetchPositions, findBlockedCollectibles, getEvictBlockedInstructions, getFinishWithdrawInstructions,
-  getFulfillFallbackInstructions, getRefundPullInstructions, getReloadParkedInstructions, getRestInstructions, getSettleInstructions, getStrandLeavingInstructions,
+  getLateDrawInstructions, getRefundPullInstructions, getReloadParkedInstructions, getRestInstructions, getSettleInstructions, getStrandLeavingInstructions,
   getReclaimRentInstructions, getStrandParkedInstructions, getSweepFeesInstructions, isUnderRestLine, PositionStatus, RequestStatus,
 } from "@vollectorid/vgacha-sdk";
 
@@ -44,9 +44,9 @@ const SWEEP_FROM = 10_000_000n;
 let reclaimedAt = 0;
 for (;;) {
   try {
-    // A pull nobody proved within the timeout is drawn from a slot hash nobody chose.
-    const fallback = await getFulfillFallbackInstructions({ rpc, submitter: keeper });
-    if (fallback) await attempt(`drew pull ${fallback.requestId} by the fallback`, fallback.instructions);
+    // A pull nobody proved within the timeout is drawn from the beacon's round fixed when it was paid.
+    const late = await getLateDrawInstructions({ rpc, submitter: keeper });
+    if (late) await attempt(`drew pull ${late.requestId} past its timeout`, late.instructions);
     // Only the drawn pulls (the scan filters by status).
     for (const pull of await fetchOpenPulls(rpc, { status: RequestStatus.Drawn })) {
       // One transaction per batch, since a pull of ten collectibles may need two or more.

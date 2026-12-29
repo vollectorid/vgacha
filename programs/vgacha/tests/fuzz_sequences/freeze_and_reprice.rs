@@ -228,16 +228,21 @@ fn the_guardians_freeze_stops_everything_and_ends_by_itself() {
         for pick in 0..PROBES.len() { for _ in 0..4 { w.probe_frozen_with(pick); } }
         assert!(refused(&w) > r1, "no probe reached the program while frozen and unpaused");
         // In particular, withdrawals, claims, draws, pulls and deposits must each reach the program and be refused.
+        // The random run may have left no collectible to deposit.
+        if w.core_in_wallets().is_empty() {
+            let owner = w.actors[0].pubkey();
+            if let Some(spare) = w.spare_core(&fix).into_iter().next() { w.take_spare(spare, &owner); }
+        }
         for (pick, what) in [(PROBE_WITHDRAW, "withdraw"), (PROBE_CLAIM, "claim"), (PROBE_CLAIM_MANY, "claim_many"), (PROBE_FULFILL_PULL, "fulfill_pull"),
                              (PROBE_REQUEST_PULL, "request_pull"), (PROBE_DEPOSIT, "deposit")] {
             let r = refused(&w);
-            for _ in 0..40 { w.probe_frozen_with(pick); if refused(&w) > r { break; } }
+            for _ in 0..400 { w.probe_frozen_with(pick); if refused(&w) > r { break; } }
             if refused(&w) > r { *reached.entry(what).or_default() += 1; }
         }
 
         // Instructions whose preconditions a probe may not hit (a full last page,
         // a parked collectible, a pull with a refund owed, rent to reclaim, an
-        // Owed balance), sent directly. The freeze check runs first, so each is
+        // Owed balance, a pNFT in a wallet), sent directly. The freeze check runs first, so each is
         // refused with Frozen whatever else would refuse it.
         {
             let payer = w.actors[2].insecure_clone();
@@ -271,6 +276,12 @@ fn the_guardians_freeze_stops_everything_and_ends_by_itself() {
             }
             let i = w.claim_owed_ix(d.pubkey(), owed, w.usdc_of[&d.pubkey()]);
             w.fails_with("claim_owed while frozen", vec![i], &[&d], E::Frozen);
+            let pnft = w.collectibles.iter().filter(|c| c.kind == vgacha::KIND_PNFT && !c.taken && w.position(&c.asset).is_none())
+                .find_map(|c| w.wallet(&w.holder(&c.asset)).map(|k| (c.asset, k.insecure_clone())));
+            if let Some((mint, holder)) = pnft {
+                let i = w.deposit_ix(&holder.pubkey(), mint, 0);
+                w.fails_with("deposit_pnft while frozen", vec![i], &[&holder], E::Frozen);
+            }
             if had.is_none() { w.svm.set_account(owed, Account::default()).unwrap(); }
         }
 
@@ -305,7 +316,7 @@ fn the_guardians_freeze_stops_everything_and_ends_by_itself() {
         assert!(!w.frozen());
         let i = w.lift_ix(&admin.pubkey(), fu);
         w.fails_with("a lift once it ended", vec![i], &[&admin], E::NotFrozen);
-        // Everything resumes: the pull paid before the freeze is drawn (by the fallback, as its proof is now late), claims and withdrawals succeed.
+        // Everything resumes: the pull paid before the freeze is drawn (by the beacon, as its proof is now late), claims and withdrawals succeed.
         if let Some(id) = pending {
             w.draw_all_pending();
             assert!(w.request(id).is_none_or(|r| r.status != REQ_AWAITING), "the pull paid before the freeze was not drawn after it");
@@ -356,7 +367,7 @@ fn the_guardians_freeze_stops_everything_and_ends_by_itself() {
     eprintln!("  each kind reached the program while frozen and was refused: {reached:?}");
     eprintln!("  instructions refused with Frozen ({}): {}", names.len(), names.iter().cloned().collect::<Vec<_>>().join(", "));
     // Every non-governance instruction must have been refused by the program with Frozen.
-    let every = ["AddPage", "Claim", "ClaimMany", "ClaimOwed", "Deposit", "DepositPnft", "EvictBlocked", "FinishWithdraw", "FulfillFallback", "FulfillPull",
+    let every = ["AddPage", "Claim", "ClaimMany", "ClaimOwed", "Deposit", "DepositPnft", "EvictBlocked", "FinishWithdraw", "FulfillBeacon", "FulfillFallback", "FulfillPull",
         "ReclaimRent", "RefillKeeper", "RefundPull", "Relist", "ReloadParked", "RequestPull", "SetValue", "Settle", "StrandLeaving", "StrandParked", "SweepFees",
         "TakeRentSurplus", "Withdraw", "OpenRepriceWindow", "EndRepriceWindow"];
     let missing: Vec<_> = every.iter().filter(|n| !names.contains(**n)).collect();

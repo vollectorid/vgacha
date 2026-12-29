@@ -1,31 +1,33 @@
 /**
- * Off-chain replay of the draw, exactly as the program runs it, and the
- * fallback draw anyone may send once a pull is past its timeout. Players
- * never depend on the VRF operator, because if it is down, the pull is drawn
- * from a slot hash nobody chose.
+ * Off-chain replay of the draw, exactly as the program runs it, and the draw
+ * anyone may send once a pull is past its timeout. Players never depend on
+ * the VRF operator, because if it is down, the pull is drawn from a round of
+ * drand's public beacon fixed when it was paid.
  */
 import { VGachaError } from "./errors.js";
+import type { CostedInstruction } from "./instruction-facts.js";
 import {
   getAddressDecoder, type Address, type GetAccountInfoApi, type GetMultipleAccountsApi, type GetProgramAccountsApi, type Instruction,
   AccountRole, type Rpc, type TransactionSigner,
 } from "@solana/kit";
 import { sha256 } from "@noble/hashes/sha2.js";
 import {
-  getRootDecoder, type PullRequest,
+  getRootDecoder,
 } from "./generated/accounts/index.js";
-import { getFulfillFallbackInstructionAsync, getFulfillPullInstructionAsync } from "./generated/instructions/index.js";
+import { beaconDraws, beaconRoundOf, beaconRoundTime, canBeProven, fallbackOpensAt } from "./beacon.js";
+import { fetchBeaconSignature } from "./beacon-signature.js";
+import { getFulfillBeaconInstructionAsync, getFulfillFallbackInstructionAsync, getFulfillPullInstructionAsync } from "./generated/instructions/index.js";
 import { findConfigPda } from "./generated/pdas/index.js";
 import { fetchPullRequestById } from "./accounts.js";
 import { VGACHA_PROGRAM_ADDRESS } from "./generated/programs/index.js";
-import { RequestStatus } from "./constants.js";
+import { clockFrom } from "./chain.js";
+import { MAX_PULLS, RequestStatus, SYSVAR_CLOCK_ADDRESS, SYSVAR_LAST_RESTART_SLOT_ADDRESS, SYSVAR_SLOT_HASHES_ADDRESS } from "./constants.js";
 import { pullPrice } from "./pricing.js";
 import { decodePoolConfig, fetchRawAccounts, PAGE_CAP, PAGE_OCCUPANTS_AT, PAGE_TREE_AT, type ProgramOptions } from "./pool.js";
-import { fallbackBeta } from "./vrf.js";
+import { beaconBeta, fallbackBeta } from "./vrf.js";
 
 /** Leaves in the root's page tree (the program's MAX_PAGES). */
 export const MAX_PAGES = 4096;
-const SLOT_HASHES = "SysvarS1otHashes111111111111111111111111111" as Address;
-const CLOCK = "SysvarC1ock11111111111111111111111111111111" as Address;
 
 // Fenwick trees, laid out as the program keeps them (1-based: leaf i at index i + 1).
 const prefix = (tree: bigint[], end: number) => { let s = 0n; for (let i = end; i > 0; i -= i & -i) s += tree[i]!; return s; };
@@ -184,7 +186,7 @@ export function fallbackSeedFrom(slotHashes: Uint8Array, firstSlot: bigint, nowS
 /** Entries the SlotHashes bytes hold, which is their count, or as many as the bytes carry if fewer (a read cut short). */
 const slotHashCount = (v: DataView) => Math.min(Number(v.getBigUint64(0, true)), Math.floor((v.byteLength - 8) / 40));
 
-/** The oldest slot in the SlotHashes sysvar's bytes, or null if empty. A pull paid before it can only be drawn by the fallback. */
+/** The oldest slot in the SlotHashes sysvar's bytes, or null if empty. A pull paid before it can no longer be proven. */
 export function oldestSlotHash(slotHashes: Uint8Array): bigint | null {
   if (slotHashes.byteLength < 8) return null;
   const v = new DataView(slotHashes.buffer, slotHashes.byteOffset, slotHashes.byteLength);
@@ -207,10 +209,21 @@ export function slotHashIn(slotHashes: Uint8Array, slot: bigint): Uint8Array | n
 }
 
 /**
- * First slot from which a pull may be drawn by the fallback (stored in the
- * request when it is paid). A VRF proof is accepted only before it.
+ * The newest slot hash SlotHashes held while `slot` ran (the newest entry of
+ * an earlier slot), from the sysvar's bytes, or null when they no longer reach
+ * that far back (they hold the last 512 slots).
  */
-export const fallbackFirstSlot = (req: Pick<PullRequest, "fallbackSlot">) => req.fallbackSlot;
+export function slotHashBefore(slotHashes: Uint8Array, slot: bigint): { slot: bigint; hash: Uint8Array } | null {
+  if (slotHashes.byteLength < 8) return null;
+  const v = new DataView(slotHashes.buffer, slotHashes.byteOffset, slotHashes.byteLength);
+  const len = slotHashCount(v);
+  for (let i = 0; i < len; i++) {
+    const at = 8 + i * 40;
+    const s = v.getBigUint64(at, true);
+    if (s < slot) return { slot: s, hash: slotHashes.slice(at + 8, at + 40) };
+  }
+  return null;
+}
 
 /**
  * fulfill_pull for one pull, with `proof` (80 bytes, the VRF key's proof of
@@ -219,39 +232,95 @@ export const fallbackFirstSlot = (req: Pick<PullRequest, "fallbackSlot">) => req
  * the remaining accounts. `root` is the pool's (Config.root). Several pulls
  * go in one transaction in request order, each planned on the state the ones
  * before it leave (planDraws with a shared drawState). Pack them with
- * packInstructionGroups.
+ * packInstructionGroups, giving `draws` (the pull's count) so each counts the
+ * compute its draws take; without it, each counts as a pull of ten.
  */
 export async function getFulfillPullInstructions(args: {
-  submitter: TransactionSigner; root: Address; request: Address; proof: Uint8Array; pages: readonly Address[];
+  submitter: TransactionSigner; root: Address; request: Address; proof: Uint8Array; pages: readonly Address[]; draws?: number;
 } & ProgramOptions): Promise<Instruction[]> {
   const { submitter, root, request, proof, pages, programAddress = VGACHA_PROGRAM_ADDRESS } = args;
   if (proof.length !== 80) throw new VGachaError("INVALID_OPTIONS", `a VRF proof is 80 bytes, not ${proof.length}`);
-  const ix = await getFulfillPullInstructionAsync({ submitter, root, request, proof }, { programAddress });
-  return [{ ...ix, accounts: [...(ix.accounts ?? []), ...pages.map((address) => ({ address, role: AccountRole.WRITABLE }))] }];
+  return [drawing(await getFulfillPullInstructionAsync({ submitter, root, request, proof }, { programAddress }), pages, args.draws, [150_000, 550])];
 }
 
 /**
- * Draw the oldest pending pull by the fallback once the chain is past its
- * fallback slot (permissionless). Null while nothing is due, and while the
- * guardian's freeze holds (the program refuses it with Frozen). The pages are
- * planned from the seed the program will use. If the transaction lands in
- * the next window the seed changes and it fails, so build it again.
+ * A draw instruction with the pages it writes in its remaining accounts (one
+ * a draw at most: the pool's whole list would pass the accounts a transaction
+ * takes), and what it costs for `draws` collectibles, where that is told:
+ * `base` units and bytes of logs, and 8,800 and 90 a draw, as the table
+ * counts them for ten (scripts/generate.mjs).
  */
-export async function getFulfillFallbackInstructions(args: {
-  rpc: Rpc<GetAccountInfoApi & GetMultipleAccountsApi & GetProgramAccountsApi>; submitter: TransactionSigner;
-} & ProgramOptions): Promise<{
-  instructions: Instruction[]; requestId: bigint; request: Address; seedSlot: bigint; seed: { slot: bigint; hash: Uint8Array };
+function drawing(ix: Instruction, pages: readonly Address[], draws: number | undefined, [units, logs]: [number, number]): CostedInstruction {
+  if (pages.length > MAX_PULLS) throw new VGachaError("INVALID_OPTIONS", `pages holds ${pages.length}, and a pull draws from ${MAX_PULLS} at most (give those planDraws returns)`);
+  if (draws != null && !(Number.isInteger(draws) && draws >= 1 && draws <= MAX_PULLS)) throw new VGachaError("INVALID_OPTIONS", `draws must be 1 to ${MAX_PULLS}`);
+  return {
+    ...ix, accounts: [...(ix.accounts ?? []), ...pages.map((address) => ({ address, role: AccountRole.WRITABLE }))],
+    ...(draws == null ? {} : { cost: { computeUnits: units + 8_800 * draws, trace: 1, logBytes: logs + 90 * draws } }),
+  };
+}
+
+/** What draws a pull past its timeout: its beacon round's signature, or for the fallback a slot hash. */
+export type LateRandomness =
+  | { how: "beacon"; round: bigint; signature: Uint8Array }
+  | { how: "fallback"; slot: bigint; hash: Uint8Array };
+
+/** The seed a late draw of the pull with input `alpha` takes from its randomness (planDraws plans on it). */
+export const lateBeta = (alpha: Uint8Array, randomness: LateRandomness): Uint8Array =>
+  randomness.how === "beacon" ? beaconBeta(alpha, randomness.round, randomness.signature) : fallbackBeta(alpha, randomness.slot, randomness.hash);
+
+/**
+ * The late draw of one pull: fulfill_beacon with its round's signature, or
+ * fulfill_fallback, with the `pages` its draws land on (planDraws, on the seed
+ * lateBeta gives). What getFulfillPullInstructions is to a proof.
+ * getLateDrawInstructions reads and plans all of it for the oldest pull.
+ */
+export async function getFulfillLateInstructions(args: {
+  submitter: TransactionSigner; root: Address; request: Address; randomness: LateRandomness; pages: readonly Address[];
+  /** How many collectibles it asks for (its request's count), so a batch counts what it costs, not what ten do. */
+  draws?: number;
+} & ProgramOptions): Promise<Instruction[]> {
+  const { submitter, root, request, randomness, pages, programAddress = VGACHA_PROGRAM_ADDRESS } = args;
+  // Checking the round's signature takes 190,000 units, always about the same.
+  return [randomness.how === "beacon"
+    ? drawing(await getFulfillBeaconInstructionAsync({ submitter, root, request, signature: randomness.signature }, { programAddress }), pages, args.draws, [200_000, 500])
+    : drawing(await getFulfillFallbackInstructionAsync({ submitter, root, request }, { programAddress }), pages, args.draws, [42_000, 400])];
+}
+
+/** The oldest pull's draw past its timeout, ready to send (getLateDrawInstructions). */
+export type LateDraw = {
+  instructions: Instruction[]; requestId: bigint; request: Address; randomness: LateRandomness;
   collectibles: Address[]; plan: { draws: PlannedDraw[]; pages: Address[]; charged: bigint };
-} | null> {
-  const { rpc, submitter, programAddress = VGACHA_PROGRAM_ADDRESS } = args;
+};
+
+/**
+ * Draw the oldest pending pull once it can no longer be proven
+ * (permissionless, and the sender earns the pull's tip). It is drawn by
+ * drand's beacon (fulfill_beacon) with the signature of the round fixed when
+ * it was paid, read from the network's public endpoints
+ * (fetchBeaconSignature, or `beaconSignature`). Where the beacon does not
+ * draw it (a pull paid near a cluster restart), or an hour after the timeout
+ * when the round's signature cannot be had, a slot hash does
+ * (fulfill_fallback). Null while nothing is due, and while the guardian's
+ * freeze holds (the program refuses it with Frozen). Throws
+ * BEACON_UNAVAILABLE when the round is out, no endpoint gives it and the
+ * fallback is not open yet. The pages are planned from the seed the program
+ * will use. A fallback that lands in the next window of slots draws from
+ * another seed and fails, so build it again.
+ */
+export async function getLateDrawInstructions(args: {
+  rpc: Rpc<GetAccountInfoApi & GetMultipleAccountsApi & GetProgramAccountsApi>; submitter: TransactionSigner;
+  /** Reads a round's signature (default fetchBeaconSignature), null when it is not out yet. */
+  beaconSignature?: (round: bigint) => Promise<Uint8Array | null>;
+} & ProgramOptions): Promise<LateDraw | null> {
+  const { rpc, submitter, beaconSignature = fetchBeaconSignature, programAddress = VGACHA_PROGRAM_ADDRESS } = args;
   const [configAddress] = await findConfigPda({ programAddress });
-  // The config and the chain's clock first (two small accounts). The root (about 164 KB) and SlotHashes (20 KB) are read only once the pull is due.
-  const [cfgFirst, clockFirst] = await fetchRawAccounts(rpc, [configAddress, CLOCK]);
-  if (!cfgFirst) return null;
+  // The config, the chain's clock and its last restart first (three small accounts). The root (about 164 KB) and SlotHashes (20 KB) are read only once the pull is due.
+  const [cfgFirst, clockFirst, restart] = await fetchRawAccounts(rpc, [configAddress, SYSVAR_CLOCK_ADDRESS, SYSVAR_LAST_RESTART_SLOT_ADDRESS]);
+  const before = clockFrom(clockFirst?.data);
+  if (!cfgFirst || !before) return null;
   const config = decodePoolConfig(cfgFirst.data);
   // While the guardian's freeze holds the program refuses it (Frozen), by the chain's clock.
-  const clockView = clockFirst && clockFirst.data.length >= 40 ? new DataView(clockFirst.data.buffer, clockFirst.data.byteOffset, clockFirst.data.byteLength) : null;
-  if (clockView && clockView.getBigInt64(32, true) < config.frozenUntil) return null;
+  if (before.unixTimestamp < config.frozenUntil) return null;
   const id = config.nextFulfillId;
   if (id >= config.nextRequestId) return null;
   // Find the queue head by its id (offset 8 of a PullRequest), not by size. A
@@ -260,35 +329,47 @@ export async function getFulfillFallbackInstructions(args: {
   const hit = await fetchPullRequestById(rpc, id, { programAddress });
   if (!hit) return null;
   const req = hit.data;
-  if (req.status !== RequestStatus.Awaiting) return null;
-  // Not due yet (the transaction lands in a later slot than this read), so nothing more to read.
-  if (clockView && clockView.getBigUint64(0, true) + 1n <= fallbackFirstSlot(req)) return null;
+  // The transaction lands in a later slot than this read.
+  if (req.status !== RequestStatus.Awaiting || canBeProven(req, config, { ...before, slot: before.slot + 1n })) return null;
+  const lastRestartSlot = restart ? view(restart.data).getBigUint64(0, true) : 0n;
+  const fallbackOpen = before.unixTimestamp >= fallbackOpensAt(req, config, lastRestartSlot);
+  let randomness: LateRandomness | null = null;
+  if (beaconDraws(req, lastRestartSlot)) {
+    const round = beaconRoundOf(req, config);
+    if (before.unixTimestamp >= beaconRoundTime(round)) {
+      const signature = await beaconSignature(round).catch((e) => { if (fallbackOpen) return null; throw e; });
+      if (signature) randomness = { how: "beacon", round, signature };
+    }
+  }
+  if (!randomness && !fallbackOpen) return null;
   // Config, root, clock and slot hashes in one read, so they reflect the same slot.
-  const [cfgNow, rootNow, hashes, clock] = await fetchRawAccounts(rpc, [configAddress, config.root, SLOT_HASHES, CLOCK]);
-  if (!cfgNow || !rootNow || !hashes || !clock) return null;
+  const [cfgNow, rootNow, clock, hashes] = await fetchRawAccounts(rpc, [configAddress, config.root, SYSVAR_CLOCK_ADDRESS, ...(randomness ? [] : [SYSVAR_SLOT_HASHES_ADDRESS])]);
+  const now = clockFrom(clock?.data);
+  if (!cfgNow || !rootNow || !now) return null;
   const pool = decodePoolConfig(cfgNow.data);
   if (pool.nextFulfillId !== id) return null; // drawn meanwhile
-  const cv = new DataView(clock.data.buffer, clock.data.byteOffset, clock.data.byteLength);
-  const slot = cv.getBigUint64(0, true);
-  // Then by the chain's clock, as the program checks it.
-  if (clock.data.length >= 40 && cv.getBigInt64(32, true) < pool.frozenUntil) return null;
-  // The transaction lands after this read, so plan for the next slot.
-  const seed = fallbackSeedFrom(hashes.data, fallbackFirstSlot(req), slot + 1n, req.fallbackWindow);
-  if (!seed) return null;
+  if (now.unixTimestamp < pool.frozenUntil) return null;
+  if (!randomness) {
+    // The transaction lands after this read, so plan for the next slot.
+    const slotHash = hashes ? fallbackSeedFrom(hashes.data, req.fallbackSlot, now.slot + 1n, req.fallbackWindow) : null;
+    if (!slotHash) return null;
+    randomness = { how: "fallback", ...slotHash };
+  }
   const root = getRootDecoder().decode(rootNow.data);
   // Read at two moments (an RPC can serve one read from two slots), so build it again.
   if (!drawStateAgrees(root.tree, pool.totalWeight)) return null;
   const dec = getAddressDecoder();
   const plan = await planDraws({
-    seed: fallbackBeta(new Uint8Array(req.alpha), seed.slot, seed.hash), count: req.count, rootTree: root.tree,
+    seed: lateBeta(new Uint8Array(req.alpha), randomness), count: req.count, rootTree: root.tree,
     pageAddresses: root.pages.slice(0, root.pageCount).map((p) => dec.decode(p)), pageSlots: pool.pageSlots, totalWeight: pool.totalWeight,
     loadPage: async (a) => { const [p] = await fetchRawAccounts(rpc, [a]); if (!p) throw new VGachaError("MISSING_ACCOUNT", `page ${a} not found`); return p.data; },
     // Price each draw as the program will, stopping where it will.
-    pricing: { activeCount: pool.activeCount, maxUnitPrice: req.maxUnitPrice, premiumBps: pool.premiumBps, protocolFeeBps: pool.protocolFeeBps },
+    pricing: drawPricing(pool, req),
   });
-  const ix = await getFulfillFallbackInstructionAsync({ submitter, root: config.root, request: hit.address }, { programAddress });
   return {
-    instructions: [{ ...ix, accounts: [...(ix.accounts ?? []), ...plan.pages.map((address) => ({ address, role: AccountRole.WRITABLE }))] }],
-    requestId: id, request: hit.address, seedSlot: seed.slot, seed, collectibles: plan.draws.map((d) => d.asset), plan,
+    instructions: await getFulfillLateInstructions({ submitter, root: config.root, request: hit.address, randomness, pages: plan.pages, draws: req.count, programAddress }),
+    requestId: id, request: hit.address, randomness, collectibles: plan.draws.map((d) => d.asset), plan,
   };
 }
+
+const view = (data: Uint8Array) => new DataView(data.buffer, data.byteOffset, data.byteLength);

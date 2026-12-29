@@ -29,14 +29,15 @@ import {
   collectibleKindOf, coreCollectibleState, coreCollection, coreFrozen, coreOwner, metadataAddress, pnftCollectibleState, pnftTransferAccounts, ruleSetOf,
   tokenAccountOf, tokenRecordAddress, verifiedCollectionOf, type CollectibleState, type RawAccount,
 } from "./collectibles.js";
-import { CollectibleKind, MAX_CLAIM_BATCH, MAX_PULLS, MPL_CORE_PROGRAM_ADDRESS, PositionStatus, REPRICE_HOLD_SECS, RequestStatus } from "./constants.js";
+import { CollectibleKind, MAX_CLAIM_BATCH, MAX_PULLS, MPL_CORE_PROGRAM_ADDRESS, PositionStatus, REPRICE_HOLD_SECS, RequestStatus, SYSVAR_CLOCK_ADDRESS, SYSVAR_RENT_ADDRESS } from "./constants.js";
 import {
   decodePoolConfig, fetchPageAddresses, fetchPageHeads, fetchPoolConfig, fetchRawAccount, fetchRawAccounts, isUnderRestLine, PAGE_OCCUPANTS_AT, pullBlockedBy, strandDue, type ProgramOptions,
 } from "./pool.js";
 import { fetchPositions, fetchUnsettledAssets } from "./queries.js";
 import { expectedPullTotal, positionEarnings, maxUnitPriceFor, pullMarginBps, pullPrice, quoteOf, type ValueFloors, type WeightMoments } from "./pricing.js";
 import { fitsInOneTransaction, packInstructionGroups, type PackShape, type TransactionShape } from "./send.js";
-import { createAccountInstruction, freshTokenAccountInstructions } from "./chain.js";
+import { clockFrom, createAccountInstruction, freshTokenAccountInstructions } from "./chain.js";
+import type { CostedInstruction, InstructionCost } from "./instruction-facts.js";
 
 type ReadRpc = Rpc<GetAccountInfoApi & GetMultipleAccountsApi>;
 const withRemaining = (ix: Instruction, tail: Instruction["accounts"]): Instruction => ({ ...ix, accounts: [...(ix.accounts ?? []), ...(tail ?? [])] });
@@ -64,8 +65,21 @@ const drawnError = (asset: Address) =>
 const packShape = (args: TransactionShape, programAddress: Address): PackShape => ({ version: args.version, addressLookupTables: args.addressLookupTables, reserve: args.reserve, programAddress });
 const packGroups = packInstructionGroups;
 
+/**
+ * What one settle takes when the depositor's USDC account is there, as the
+ * `cost` packing counts (a CostedInstruction): `paid` when it can receive, as
+ * nearly every one can (50,100 units, a trace of 2 and 558 bytes of logs
+ * measured), `owed` when it cannot and the Owed account is given (61,900, 4
+ * and 736). Without it a settle counts as making the account, twice the
+ * compute and three times the logs. getSettleInstructions gives it.
+ */
+export const SETTLE_COST: Readonly<Record<"paid" | "owed", InstructionCost>> = Object.freeze({
+  paid: { computeUnits: 55_000, trace: 2, logBytes: 600 },
+  owed: { computeUnits: 75_000, trace: 4, logBytes: 800 },
+});
+
 /** The unix time in a Clock sysvar's bytes (0 when unreadable). */
-const unixTimeOf = (clock: RawAccount) => (clock && clock.data.length >= 40 ? new DataView(clock.data.buffer, clock.data.byteOffset).getBigInt64(32, true) : 0n);
+const unixTimeOf = (clock: RawAccount | undefined) => clockFrom(clock?.data)?.unixTimestamp ?? 0n;
 
 async function configOf(rpc: Rpc<GetAccountInfoApi>, programAddress: Address) {
   const [address] = await findConfigPda({ programAddress });
@@ -81,9 +95,9 @@ async function configOf(rpc: Rpc<GetAccountInfoApi>, programAddress: Address) {
  */
 async function configAndClock(rpc: ReadRpc, programAddress: Address, more: Address[] = []): Promise<{ config: Config; now: bigint; more: RawAccount[] }> {
   const [address] = await findConfigPda({ programAddress });
-  const [cfg, clock, ...rest] = await fetchRawAccounts(rpc, [address, CLOCK_SYSVAR, ...more]);
+  const [cfg, clock, ...rest] = await fetchRawAccounts(rpc, [address, SYSVAR_CLOCK_ADDRESS, ...more]);
   if (!cfg) throw new VGachaError("POOL_NOT_FOUND", `no pool at ${programAddress} on this cluster`);
-  return { config: decodePoolConfig(cfg.data), now: unixTimeOf(clock ?? null), more: rest };
+  return { config: decodePoolConfig(cfg.data), now: unixTimeOf(clock), more: rest };
 }
 /** The position of `asset`, or null when it has none (the program refuses any instruction naming it). */
 async function positionOrNull(rpc: Rpc<GetAccountInfoApi>, asset: Address, programAddress: Address): Promise<{ address: Address; data: Position } | null> {
@@ -120,7 +134,7 @@ export type PullPlan = {
   maxUnitPrice: bigint;
   total: bigint;
   maxTotal: bigint;
-  /** Lamports set aside for whoever draws the pull by the fallback (returned to the player if the proof arrives). */
+  /** Lamports set aside for whoever draws the pull without a proof (returned to the player if the proof arrives). */
   tip: bigint;
   /** The margin over the quoted price the maximum allows (pullMarginBps). */
   marginBps: bigint;
@@ -188,7 +202,7 @@ export async function getPullInstructions(args: {
   /** Draws other pulls may land first (aheadDraws of the pool's pace; AHEAD_DRAWS by default). */
   ahead?: number;
   /**
-   * Lamports set aside for whoever draws the pull by the fallback if its
+   * Lamports set aside for whoever draws the pull without a proof if its
    * proof never arrives (returned to the player otherwise). Default: twice
    * the network fee of this message (its signatures at SIGNATURE_FEE_REFERENCE
    * each). At most MAX_TIP.
@@ -197,7 +211,7 @@ export async function getPullInstructions(args: {
 } & ProgramOptions): Promise<PullPlan> {
   const { rpc, player, count, programAddress = VGACHA_PROGRAM_ADDRESS } = args;
   if (!Number.isInteger(count) || count < 1 || count > MAX_PULLS) throw new VGachaError("INVALID_COUNT", `count must be 1 to ${MAX_PULLS}`);
-  if (args.tip != null && (args.tip < 0n || args.tip > MAX_TIP)) throw new VGachaError("INVALID_TIP", `the fallback tip must be 0 to ${MAX_TIP} lamports (it is in lamports, not SOL)`);
+  if (args.tip != null && (args.tip < 0n || args.tip > MAX_TIP)) throw new VGachaError("INVALID_TIP", `the tip must be 0 to ${MAX_TIP} lamports (it is in lamports, not SOL)`);
   if (args.maxUnitPrice != null && (args.maxUnitPrice <= 0n || args.maxUnitPrice > U64_MAX)) throw new VGachaError("INVALID_OPTIONS", `maxUnitPrice must be 1 to ${U64_MAX} USDC base units`);
   if (args.autoRelistMax != null && (args.autoRelistMax < 0n || args.autoRelistMax > U64_MAX)) throw new VGachaError("INVALID_OPTIONS", `autoRelistMax must be 0 to ${U64_MAX} USDC base units`);
   if (args.unsentPulls != null && (!Number.isSafeInteger(args.unsentPulls) || args.unsentPulls < 0)) throw new VGachaError("INVALID_OPTIONS", "unsentPulls must be a whole number, 0 or more");
@@ -209,13 +223,13 @@ export async function getPullInstructions(args: {
   const [counterAddress] = await findPlayerStatePda({ player: player.address }, { programAddress });
   const knownMint = USDC_MINT_OF.get(programAddress);
   const knownUsdc = args.playerUsdc ?? (knownMint ? await tokenAccountOf(player.address, knownMint) : null);
-  const got = await fetchRawWallets(rpc, [configAddress, player.address, CLOCK_SYSVAR, counterAddress, RENT_SYSVAR, ...(knownUsdc ? [knownUsdc] : [])]);
+  const got = await fetchRawWallets(rpc, [configAddress, player.address, SYSVAR_CLOCK_ADDRESS, counterAddress, SYSVAR_RENT_ADDRESS, ...(knownUsdc ? [knownUsdc] : [])]);
   if (!got[0]) throw new VGachaError("POOL_NOT_FOUND", `no pool at ${programAddress} on this cluster`);
   const config = decodePoolConfig(got[0].data);
   USDC_MINT_OF.set(programAddress, config.usdcMint);
   // Guardian freeze first, by the chain's clock (the program would refuse it
   // with Frozen). A freeze also pauses the pool, so it is told apart from a pause.
-  const clockNow = got[2] ? new DataView(got[2].data.buffer, got[2].data.byteOffset).getBigInt64(32, true) : 0n;
+  const clockNow = unixTimeOf(got[2]);
   if (clockNow < config.frozenUntil) throw new VGachaError("POOL_FROZEN", `the pool is frozen by its guardian until ${new Date(Number(config.frozenUntil) * 1000).toISOString()}, and nothing moves until then`, { context: { until: config.frozenUntil } });
   if (config.paused) throw new VGachaError("POOL_PAUSED", "the pool is paused, so pulls are closed for now (withdrawals still work)");
   // The program's checks, before anything is signed.
@@ -239,7 +253,7 @@ export async function getPullInstructions(args: {
   const shown = args.shownUnitPrice != null ? maxUnitPriceFor(args.shownUnitPrice, marginBps) : null;
   const maxUnitPrice = args.maxUnitPrice ?? (shown != null && shown < live ? shown : live);
   // Balances required: USDC for maxTotal, and SOL for the request's rent,
-  // each draw's position rent, the fallback tip, the network fee and the
+  // each draw's position rent, the tip, the network fee and the
   // wallet's own rent-exempt minimum. A priority fee comes on top.
   const playerUsdc = args.playerUsdc ?? await tokenAccountOf(player.address, config.usdcMint);
   const [wallet, clock, counter, rentSysvar] = [got[1], got[2], got[3], got[4]];
@@ -258,7 +272,7 @@ export async function getPullInstructions(args: {
   // or parked collectibles (ParkedFirst) waiting past QUEUE_GRACE_SECS, for
   // withdrawals within EXIT_PRIORITY_SECS with no pull pending, and for a
   // reprice window past its grace until it ends (RepricesFirst).
-  const now = clock ? new DataView(clock.data.buffer, clock.data.byteOffset).getBigInt64(32, true) : 0n;
+  const now = unixTimeOf(clock);
   const blocked = pullBlockedBy(config, now);
   if (blocked === "ExitsFirst") throw new VGachaError("EXITS_FIRST", "a withdrawal is going through first, and pulls open again in a few seconds");
   if (blocked === "ParkedFirst") throw new VGachaError("PARKED_FIRST", "relisted collectibles are going back into the draw first, and pulls open again in a few seconds");
@@ -282,7 +296,7 @@ export async function getPullInstructions(args: {
     count, maxUnitPrice, nonce, autoRelistMax: args.autoRelistMax ?? 0n, tip,
   }, { programAddress });
   // The network fee for this message, as the network defines it today: lamports per signature times its
-  // signatures (the fee payer's and the instruction's signers); the default fallback tip is twice that.
+  // signatures (the fee payer's and the instruction's signers); the default tip is twice that.
   const fee = signatureFeeOf([await build(args.tip ?? 0n)], player.address);
   const tip = args.tip ?? fee * 2n;
   const ix = await build(tip);
@@ -292,7 +306,7 @@ export async function getPullInstructions(args: {
   const needs = requestRent + positionRent * BigInt(count) + tip + counterRent + (paysFee ? fee : 0n) + walletRent;
   const lamports = wallet?.lamports ?? 0n;
   if (lamports < needs) {
-    throw new VGachaError("NOT_ENOUGH_SOL", `the pull needs ${needs} lamports in this wallet (rent and the fallback's tip it sets aside${paysFee ? ", and the fee" : ""}) and it holds ${lamports}`, { context: { needs, lamports } });
+    throw new VGachaError("NOT_ENOUGH_SOL", `the pull needs ${needs} lamports in this wallet (rent and the tip it sets aside${paysFee ? ", and the fee" : ""}) and it holds ${lamports}`, { context: { needs, lamports } });
   }
   return {
     instructions: [ix], request, nonce, unitPrice, maxUnitPrice, total, maxTotal, tip, marginBps,
@@ -420,10 +434,8 @@ export async function getReclaimRentInstructions(args: {
   return { transactions: out, skipped: [] };
 }
 
-const CLOCK_SYSVAR = address("SysvarC1ock11111111111111111111111111111111");
 /** The default key: no keeper set. */
 const NO_KEEPER = address("11111111111111111111111111111111");
-const RENT_SYSVAR = address("SysvarRent111111111111111111111111111111111");
 /** Cached USDC mint per program address, so later pulls batch every read into one call. */
 const USDC_MINT_OF = new Map<Address, Address>();
 /**
@@ -441,7 +453,7 @@ export function rentFrom(data: Uint8Array | null): ((size: number) => bigint) | 
 }
 
 /**
- * The most a pull may set aside for whoever draws it by the fallback
+ * The most a pull may set aside for whoever draws it without a proof
  * (lamports, 0.01 SOL). That is hundreds of times the fee of the transaction
  * it pays for, so a larger tip is taken for a mistake (SOL given for lamports).
  */
@@ -516,14 +528,20 @@ export async function getSettleInstructions(args: {
   const atas = await Promise.all(depositors.map((d) => tokenAccountOf(d, config.usdcMint)));
   const ataInfo = await fetchRawAccounts(rpc, atas);
   const owedOf = new Map<Address, Address>();
+  const paid = new Set<Address>();
   for (const [i, d] of depositors.entries()) {
     const info = ataInfo[i] ?? null;
-    if (info && !tokenAccountUsable(info, d, config.usdcMint)) owedOf.set(d, (await findOwedPda({ depositor: d }, { programAddress }))[0]);
+    if (info && tokenAccountUsable(info, d, config.usdcMint)) paid.add(d);
+    else if (info) owedOf.set(d, (await findOwedPda({ depositor: d }, { programAddress }))[0]);
   }
-  const settles = await Promise.all(found.map((f) => getSettleInstructionAsync({
-    settler, request, player: req.player, depositor: f.position.depositor, depositorUsdc: atas[depositors.indexOf(f.position.depositor)]!,
-    usdcMint: config.usdcMint, index: f.draw.index, position: f.key, owed: owedOf.get(f.position.depositor),
-  }, { programAddress })));
+  const settles = await Promise.all(found.map(async (f): Promise<CostedInstruction> => {
+    const { depositor } = f.position;
+    const ix = await getSettleInstructionAsync({
+      settler, request, player: req.player, depositor, depositorUsdc: atas[depositors.indexOf(depositor)]!,
+      usdcMint: config.usdcMint, index: f.draw.index, position: f.key, owed: owedOf.get(depositor),
+    }, { programAddress });
+    return paid.has(depositor) ? { ...ix, cost: SETTLE_COST.paid } : owedOf.has(depositor) ? { ...ix, cost: SETTLE_COST.owed } : ix;
+  }));
   // Ten settles of distinct depositors pass 1,232 bytes (version 0), so as many go in each transaction as fit.
   return { transactions: packGroups(settles.map((ix) => [ix]), settler, [], packShape(args, programAddress)), skipped };
 }

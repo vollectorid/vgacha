@@ -36,6 +36,13 @@ export async function rentExemptMinimum(rpc: Rpc<GetMinimumBalanceForRentExempti
   return told;
 }
 
+/** The slot and time (unix seconds) the Clock sysvar's bytes hold, or null when they are missing or cut short. */
+export function clockFrom(data: Uint8Array | null | undefined): { slot: bigint; unixTimestamp: bigint } | null {
+  if (!data || data.byteLength < 40) return null;
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  return { slot: v.getBigUint64(0, true), unixTimestamp: v.getBigInt64(32, true) };
+}
+
 const paceOf = new WeakMap<object, { at: number; ms: number | null }>();
 /**
  * The recent average slot time in milliseconds (getRecentPerformanceSamples,

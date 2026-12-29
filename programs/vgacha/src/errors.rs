@@ -97,13 +97,13 @@ pub enum VGachaError {
     BelowEntryMinimum,
     #[msg("Withdrawals are going through first, and pulls resume in a moment")]
     ExitsFirst,
-    #[msg("The slot whose hash draws this pull has not been reached yet")]
+    #[msg("Too soon. This pull waits for its proof until its timeout, then for its beacon round, and the fallback opens an hour after the timeout")]
     FallbackNotReady,
     #[msg("A release needs its version, commit and notes (280 bytes at most), and a buffer of the upgrade authority whose code hashes to the hash given")]
     BadRelease,
-    #[msg("This pull's own slot hash is not in SlotHashes yet, or is past it and the fallback draws the pull")]
+    #[msg("This pull's own slot hash is not in SlotHashes yet, or has left it, and the pull is drawn without a proof")]
     SeedNotReady,
-    #[msg("Past this point the pull is drawn by the fallback, not by a proof")]
+    #[msg("This pull's time to be proven is over, so it is drawn without a proof")]
     ProofTooLate,
     #[msg("Too soon to strand. A collectible is set aside or returned only after STRAND_AFTER_SECS of the pool running (not paused or frozen), and a withdrawal only with no draw pending")]
     TooSoonToStrand,
@@ -165,4 +165,8 @@ pub enum VGachaError {
     NotCoreProgram,
     #[msg("The pool's totals and its draw tree disagree, so this was refused and nothing changed")]
     TotalsMismatch,
+    #[msg("Not the beacon's signature of the round that draws this pull")]
+    BadBeacon,
+    #[msg("The cluster restarted too close to this pull for the beacon, so the fallback draws it")]
+    BeaconUnsettled,
 }

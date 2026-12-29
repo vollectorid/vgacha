@@ -13,53 +13,59 @@ export type VGachaInstructionFacts = {
   contended: readonly number[];
   /** Whether its writable remaining accounts are the pool's pages. */
   pagesInRemaining: boolean;
-  /** Its compute estimate for packing, and what each remaining account adds. */
+  /** Whether it moves a pNFT through Token Metadata when given its accounts (counted apart). */
+  movesCollectible: boolean;
+  /** The most compute one call takes, for packing, and what each remaining account adds. */
   computeUnits: number;
   perExtraAccount: number;
-  /** The most of a transaction's instruction trace one call takes (itself and every instruction it calls), a pNFT's Token Metadata apart. */
+  /** The most of a transaction's instruction trace one call takes (itself and every instruction it calls). */
   trace: number;
+  /** The most bytes one call logs, and what each remaining account adds. */
+  logBytes: number;
+  logBytesPerExtraAccount: number;
 };
 
 /** Each instruction of the program by its 8-byte discriminator, in hex. */
 export const VGACHA_INSTRUCTION_FACTS: Readonly<Record<string, VGachaInstructionFacts>> = {
-  "afaf6d1f0d989bed": { name: "initialize", accounts: 12, contended: [1, 2, 3, 6, 7], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 6 },
-  "1beab2349302bb8d": { name: "set_params", accounts: 2, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "ed5abd1f6bfd7651": { name: "record_release", accounts: 7, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 4 },
-  "0e71d97e314f9222": { name: "set_vrf_key", accounts: 2, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "93f332799aa4321e": { name: "set_guardian", accounts: 2, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "afe1624776422294": { name: "sweep_fees", accounts: 5, contended: [0, 1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 3 },
-  "665e174e9ddef3d6": { name: "set_keeper", accounts: 2, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "e445ce88f9623927": { name: "refill_keeper", accounts: 7, contended: [0, 4], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 3 },
-  "c8fe006d2097df90": { name: "claim_owed", accounts: 7, contended: [1, 4], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 3 },
-  "75d5622932b8c06f": { name: "take_rent_surplus", accounts: 4, contended: [2], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 4 },
-  "dac813c5e359c016": { name: "reclaim_rent", accounts: 3, contended: [1, 2], pagesInRemaining: true, computeUnits: 10000, perExtraAccount: 2500, trace: 1 },
-  "3df666915bc25eed": { name: "grow_account", accounts: 3, contended: [], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 4 },
-  "b85d1b0d7f64c6ee": { name: "guardian_pause", accounts: 2, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "db9505187b45ec91": { name: "guardian_freeze", accounts: 2, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "10c06d6afbdff84b": { name: "lift_freeze", accounts: 2, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "79d6c7d4572775ea": { name: "propose_admin", accounts: 2, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "702a2d5a74b50daa": { name: "accept_admin", accounts: 2, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "f9f8a56bbb3213dc": { name: "allow_collection", accounts: 5, contended: [], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 4 },
-  "15a4057feff77bdc": { name: "disallow_collection", accounts: 3, contended: [], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "87cf7f13fff7dda9": { name: "add_page", accounts: 7, contended: [2, 5], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 4 },
-  "f223c68952e1f2b6": { name: "deposit", accounts: 10, contended: [1, 7], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 6 },
-  "600bbf6ee002560e": { name: "deposit_pnft", accounts: 10, contended: [1, 7], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 6 },
-  "fdd630c964c9e3db": { name: "set_value", accounts: 6, contended: [1, 2, 3], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "e7af42b3ec2c675e": { name: "open_reprice_window", accounts: 2, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "fe717a1e7e471438": { name: "end_reprice_window", accounts: 2, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "3ec6d6c1d59f6cd2": { name: "claim", accounts: 8, contended: [5], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 3 },
-  "ef4cb0be7035b064": { name: "claim_many", accounts: 6, contended: [3], pagesInRemaining: false, computeUnits: 30000, perExtraAccount: 5000, trace: 3 },
-  "b712469c946da122": { name: "withdraw", accounts: 13, contended: [1, 2, 3, 8], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 8 },
-  "e12b03951bb7f51b": { name: "finish_withdraw", accounts: 17, contended: [2, 3, 4, 9], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 15 },
-  "2ff135e0557353ea": { name: "strand_leaving", accounts: 12, contended: [2, 3, 4, 7], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 6 },
-  "5f00d4e45f00b26e": { name: "evict_blocked", accounts: 14, contended: [2, 3, 4, 9], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 6 },
-  "13685cf64020cb4a": { name: "rest", accounts: 12, contended: [2, 3, 4, 7], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 6 },
-  "7ff789b5cd53e09f": { name: "reload_parked", accounts: 9, contended: [1, 2, 3], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "42dbc224c1a81eff": { name: "strand_parked", accounts: 3, contended: [1], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
-  "9ecfb1c83c88859b": { name: "request_pull", accounts: 9, contended: [1, 5], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 6 },
-  "6fd8176fa97bba4e": { name: "fulfill_pull", accounts: 5, contended: [1, 2], pagesInRemaining: true, computeUnits: 170000, perExtraAccount: 0, trace: 1 },
-  "7152830a0329c735": { name: "fulfill_fallback", accounts: 5, contended: [1, 2], pagesInRemaining: true, computeUnits: 170000, perExtraAccount: 0, trace: 1 },
-  "af2ab957908366d4": { name: "settle", accounts: 14, contended: [1, 7], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 13 },
-  "cfab0092bc2754a6": { name: "refund_pull", accounts: 8, contended: [5], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 3 },
-  "437a50570c14d8a9": { name: "relist", accounts: 3, contended: [2], pagesInRemaining: false, computeUnits: 60000, perExtraAccount: 0, trace: 1 },
+  "afaf6d1f0d989bed": { name: "initialize", accounts: 12, contended: [1, 2, 3, 6, 7], pagesInRemaining: false, movesCollectible: false, computeUnits: 240000, perExtraAccount: 0, trace: 5, logBytes: 800, logBytesPerExtraAccount: 0 },
+  "1beab2349302bb8d": { name: "set_params", accounts: 2, contended: [1], pagesInRemaining: false, movesCollectible: false, computeUnits: 20000, perExtraAccount: 0, trace: 1, logBytes: 300, logBytesPerExtraAccount: 0 },
+  "ed5abd1f6bfd7651": { name: "record_release", accounts: 7, contended: [1], pagesInRemaining: false, movesCollectible: false, computeUnits: 450000, perExtraAccount: 0, trace: 2, logBytes: 550, logBytesPerExtraAccount: 0 },
+  "0e71d97e314f9222": { name: "set_vrf_key", accounts: 2, contended: [1], pagesInRemaining: false, movesCollectible: false, computeUnits: 215000, perExtraAccount: 0, trace: 1, logBytes: 400, logBytesPerExtraAccount: 0 },
+  "93f332799aa4321e": { name: "set_guardian", accounts: 2, contended: [1], pagesInRemaining: false, movesCollectible: false, computeUnits: 20000, perExtraAccount: 0, trace: 1, logBytes: 400, logBytesPerExtraAccount: 0 },
+  "afe1624776422294": { name: "sweep_fees", accounts: 5, contended: [0, 1], pagesInRemaining: false, movesCollectible: false, computeUnits: 30000, perExtraAccount: 0, trace: 2, logBytes: 550, logBytesPerExtraAccount: 0 },
+  "665e174e9ddef3d6": { name: "set_keeper", accounts: 2, contended: [1], pagesInRemaining: false, movesCollectible: false, computeUnits: 35000, perExtraAccount: 0, trace: 1, logBytes: 350, logBytesPerExtraAccount: 0 },
+  "e445ce88f9623927": { name: "refill_keeper", accounts: 7, contended: [0, 4], pagesInRemaining: false, movesCollectible: false, computeUnits: 40000, perExtraAccount: 0, trace: 2, logBytes: 600, logBytesPerExtraAccount: 0 },
+  "c8fe006d2097df90": { name: "claim_owed", accounts: 7, contended: [1, 4], pagesInRemaining: false, movesCollectible: false, computeUnits: 35000, perExtraAccount: 0, trace: 2, logBytes: 550, logBytesPerExtraAccount: 0 },
+  "75d5622932b8c06f": { name: "take_rent_surplus", accounts: 4, contended: [2], pagesInRemaining: false, movesCollectible: false, computeUnits: 20000, perExtraAccount: 0, trace: 2, logBytes: 500, logBytesPerExtraAccount: 0 },
+  "dac813c5e359c016": { name: "reclaim_rent", accounts: 3, contended: [1, 2], pagesInRemaining: true, movesCollectible: false, computeUnits: 12000, perExtraAccount: 2000, trace: 1, logBytes: 350, logBytesPerExtraAccount: 0 },
+  "3df666915bc25eed": { name: "grow_account", accounts: 3, contended: [], pagesInRemaining: false, movesCollectible: false, computeUnits: 10000, perExtraAccount: 0, trace: 2, logBytes: 450, logBytesPerExtraAccount: 0 },
+  "b85d1b0d7f64c6ee": { name: "guardian_pause", accounts: 2, contended: [1], pagesInRemaining: false, movesCollectible: false, computeUnits: 20000, perExtraAccount: 0, trace: 1, logBytes: 400, logBytesPerExtraAccount: 0 },
+  "db9505187b45ec91": { name: "guardian_freeze", accounts: 2, contended: [1], pagesInRemaining: false, movesCollectible: false, computeUnits: 20000, perExtraAccount: 0, trace: 1, logBytes: 400, logBytesPerExtraAccount: 0 },
+  "10c06d6afbdff84b": { name: "lift_freeze", accounts: 2, contended: [1], pagesInRemaining: false, movesCollectible: false, computeUnits: 20000, perExtraAccount: 0, trace: 1, logBytes: 400, logBytesPerExtraAccount: 0 },
+  "79d6c7d4572775ea": { name: "propose_admin", accounts: 2, contended: [1], pagesInRemaining: false, movesCollectible: false, computeUnits: 20000, perExtraAccount: 0, trace: 1, logBytes: 400, logBytesPerExtraAccount: 0 },
+  "702a2d5a74b50daa": { name: "accept_admin", accounts: 2, contended: [1], pagesInRemaining: false, movesCollectible: false, computeUnits: 20000, perExtraAccount: 0, trace: 1, logBytes: 400, logBytesPerExtraAccount: 0 },
+  "f9f8a56bbb3213dc": { name: "allow_collection", accounts: 5, contended: [], pagesInRemaining: false, movesCollectible: false, computeUnits: 30000, perExtraAccount: 0, trace: 2, logBytes: 450, logBytesPerExtraAccount: 0 },
+  "15a4057feff77bdc": { name: "disallow_collection", accounts: 3, contended: [], pagesInRemaining: false, movesCollectible: false, computeUnits: 20000, perExtraAccount: 0, trace: 1, logBytes: 350, logBytesPerExtraAccount: 0 },
+  "87cf7f13fff7dda9": { name: "add_page", accounts: 7, contended: [2, 5], pagesInRemaining: false, movesCollectible: false, computeUnits: 25000, perExtraAccount: 0, trace: 2, logBytes: 450, logBytesPerExtraAccount: 0 },
+  "f223c68952e1f2b6": { name: "deposit", accounts: 10, contended: [1, 7], pagesInRemaining: false, movesCollectible: false, computeUnits: 65000, perExtraAccount: 0, trace: 5, logBytes: 1040, logBytesPerExtraAccount: 0 },
+  "600bbf6ee002560e": { name: "deposit_pnft", accounts: 10, contended: [1, 7], pagesInRemaining: false, movesCollectible: true, computeUnits: 75000, perExtraAccount: 0, trace: 3, logBytes: 800, logBytesPerExtraAccount: 0 },
+  "fdd630c964c9e3db": { name: "set_value", accounts: 6, contended: [1, 2, 3], pagesInRemaining: false, movesCollectible: false, computeUnits: 35000, perExtraAccount: 0, trace: 1, logBytes: 350, logBytesPerExtraAccount: 0 },
+  "e7af42b3ec2c675e": { name: "open_reprice_window", accounts: 2, contended: [1], pagesInRemaining: false, movesCollectible: false, computeUnits: 20000, perExtraAccount: 0, trace: 1, logBytes: 350, logBytesPerExtraAccount: 0 },
+  "fe717a1e7e471438": { name: "end_reprice_window", accounts: 2, contended: [1], pagesInRemaining: false, movesCollectible: false, computeUnits: 20000, perExtraAccount: 0, trace: 1, logBytes: 350, logBytesPerExtraAccount: 0 },
+  "3ec6d6c1d59f6cd2": { name: "claim", accounts: 8, contended: [5], pagesInRemaining: false, movesCollectible: false, computeUnits: 35000, perExtraAccount: 0, trace: 2, logBytes: 540, logBytesPerExtraAccount: 0 },
+  "ef4cb0be7035b064": { name: "claim_many", accounts: 6, contended: [3], pagesInRemaining: false, movesCollectible: false, computeUnits: 30000, perExtraAccount: 4500, trace: 2, logBytes: 500, logBytesPerExtraAccount: 40 },
+  "b712469c946da122": { name: "withdraw", accounts: 13, contended: [1, 2, 3, 8], pagesInRemaining: false, movesCollectible: true, computeUnits: 55000, perExtraAccount: 0, trace: 4, logBytes: 820, logBytesPerExtraAccount: 0 },
+  "e12b03951bb7f51b": { name: "finish_withdraw", accounts: 17, contended: [2, 3, 4, 9], pagesInRemaining: false, movesCollectible: true, computeUnits: 100000, perExtraAccount: 0, trace: 11, logBytes: 2300, logBytesPerExtraAccount: 0 },
+  "2ff135e0557353ea": { name: "strand_leaving", accounts: 12, contended: [2, 3, 4, 7], pagesInRemaining: false, movesCollectible: false, computeUnits: 55000, perExtraAccount: 0, trace: 4, logBytes: 800, logBytesPerExtraAccount: 0 },
+  "5f00d4e45f00b26e": { name: "evict_blocked", accounts: 14, contended: [2, 3, 4, 9], pagesInRemaining: false, movesCollectible: false, computeUnits: 55000, perExtraAccount: 0, trace: 4, logBytes: 850, logBytesPerExtraAccount: 0 },
+  "13685cf64020cb4a": { name: "rest", accounts: 12, contended: [2, 3, 4, 7], pagesInRemaining: false, movesCollectible: false, computeUnits: 55000, perExtraAccount: 0, trace: 4, logBytes: 800, logBytesPerExtraAccount: 0 },
+  "7ff789b5cd53e09f": { name: "reload_parked", accounts: 9, contended: [1, 2, 3], pagesInRemaining: false, movesCollectible: false, computeUnits: 45000, perExtraAccount: 0, trace: 1, logBytes: 370, logBytesPerExtraAccount: 0 },
+  "42dbc224c1a81eff": { name: "strand_parked", accounts: 3, contended: [1], pagesInRemaining: false, movesCollectible: false, computeUnits: 25000, perExtraAccount: 0, trace: 1, logBytes: 370, logBytesPerExtraAccount: 0 },
+  "9ecfb1c83c88859b": { name: "request_pull", accounts: 9, contended: [1, 5], pagesInRemaining: false, movesCollectible: false, computeUnits: 75000, perExtraAccount: 0, trace: 5, logBytes: 950, logBytesPerExtraAccount: 0 },
+  "6fd8176fa97bba4e": { name: "fulfill_pull", accounts: 5, contended: [1, 2], pagesInRemaining: true, movesCollectible: false, computeUnits: 238000, perExtraAccount: 0, trace: 1, logBytes: 1450, logBytesPerExtraAccount: 0 },
+  "1152db2d0d741a10": { name: "fulfill_beacon", accounts: 4, contended: [1, 2], pagesInRemaining: true, movesCollectible: false, computeUnits: 300000, perExtraAccount: 0, trace: 1, logBytes: 1400, logBytesPerExtraAccount: 0 },
+  "7152830a0329c735": { name: "fulfill_fallback", accounts: 5, contended: [1, 2], pagesInRemaining: true, movesCollectible: false, computeUnits: 130000, perExtraAccount: 0, trace: 1, logBytes: 1300, logBytesPerExtraAccount: 0 },
+  "af2ab957908366d4": { name: "settle", accounts: 14, contended: [1, 7], pagesInRemaining: false, movesCollectible: false, computeUnits: 100000, perExtraAccount: 0, trace: 9, logBytes: 1850, logBytesPerExtraAccount: 0 },
+  "cfab0092bc2754a6": { name: "refund_pull", accounts: 8, contended: [5], pagesInRemaining: false, movesCollectible: false, computeUnits: 40000, perExtraAccount: 0, trace: 2, logBytes: 510, logBytesPerExtraAccount: 0 },
+  "437a50570c14d8a9": { name: "relist", accounts: 3, contended: [2], pagesInRemaining: false, movesCollectible: false, computeUnits: 25000, perExtraAccount: 0, trace: 1, logBytes: 370, logBytesPerExtraAccount: 0 },
 };

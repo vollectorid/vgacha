@@ -3,6 +3,63 @@
 Each version names the release of the VGacha program it is generated from
 and works with.
 
+## 2.0.0
+
+For the program's v1.1.0. It draws a pull the bot did not prove from drand's
+public beacon, and the SDK's names follow. This is a major version.
+
+- `getLateDrawInstructions` takes the place of
+  `getFulfillFallbackInstructions`. It draws the oldest pull past its timeout
+  from its beacon round (`fulfill_beacon`), or from a slot hash where the
+  beacon does not draw it (`fulfill_fallback`). Its `randomness` says which
+  (`how`), with the round and signature or the slot and hash. It was `seed`
+  and `seedSlot`.
+- `getFulfillLateInstructions` and `lateBeta` build one pull's late draw from
+  its randomness, as `getFulfillPullInstructions` and `seededBeta` do from a
+  proof.
+- The beacon is in `BEACON`, `beaconRoundOf`, `beaconRoundTime`,
+  `verifyBeacon`, `fetchBeaconSignature`, `beaconBeta`, `beaconDraws`,
+  `canBeProven` and `fallbackOpensAt`, with the program's limits in
+  `MAX_FULFILL_TIMEOUT_SECS`, `BEACON_GRACE_SECS` and `RESTART_SETTLE_SLOTS`.
+  A round no endpoint gives throws the new `BEACON_UNAVAILABLE`.
+- `fetchPullResult` reads `PullDrawnBeacon` into `beacon`. `verifyPull`
+  proves such a draw from its events alone, at any time: `how` is
+  `"beacon"`, and `checks` has `beacon` and `beaconRound`. Its `request` also
+  takes `requestedAt`.
+- `fallbackFirstSlot` is gone. Read the request's `fallbackSlot`, which is
+  what it returned.
+- `clockFrom` reads the Clock sysvar's bytes, as `rentFrom` does the Rent
+  sysvar's, and the sysvars the pool reads have their addresses exported
+  (`SYSVAR_CLOCK_ADDRESS`, `SYSVAR_RENT_ADDRESS`,
+  `SYSVAR_SLOT_HASHES_ADDRESS`, `SYSVAR_LAST_RESTART_SLOT_ADDRESS`).
+- `fetchPendingChanges` says a read is partial only when proposals were left
+  unread. When the RPC refuses the scan, the proposals are read by index
+  instead: the latest `recent` of them, now 1,000 by default (it was 25),
+  100 to a call. A multisig with no more transactions than that is read
+  whole.
+- What packing counts for each instruction is what it took at most in the
+  program's own runs, each measured. A settlement whose depositor has a USDC
+  account counts what paying it takes, so a pull of ten settles in one
+  version 1 transaction (it took three). Core withdrawals go eleven a
+  transaction (seven before). A settlement that makes an account, a pNFT's
+  transfer and a pull of ten had been counted under what they can take.
+- Packing also keeps within the 10,000 bytes of logs the runtime keeps
+  (`MAX_LOG_BYTES`, `estimateLogBytes`, `logBytes` in a reserve), since the
+  events past the cut are lost to whoever reads them from the logs. Core
+  deposits go nine a transaction (it was ten, whose last event could be cut).
+- `getFulfillPullInstructions` takes `draws`, the pull's count, so a batch
+  counts the compute of the draws it makes: seven pulls of one a transaction,
+  five of ten. It refuses more pages than a pull can land on.
+  `getFulfillLateInstructions` takes it too: five late pulls of one a
+  transaction, four of ten.
+- An instruction may carry its own `cost` (`CostedInstruction`,
+  `InstructionCost`), which packing counts in place of the table's.
+- `packInstructionGroups` puts `first` in a transaction of its own when the
+  first group does not fit with it.
+- `getVaultProposalInstructions` throws `TOO_LARGE` for instructions that do
+  not fit the proposal (at `version`, 0 by default) or the transaction that
+  executes it.
+
 ## 1.2.0
 
 For the program's v1.0.0, its IDL unchanged.

@@ -10,7 +10,8 @@ import {
 } from "@solana/kit";
 import { getCreateAssociatedTokenIdempotentInstructionAsync, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { decodePositionData } from "./accounts.js";
-import { createAccountInstruction, rentExemptMinimum } from "./chain.js";
+import { clockFrom, createAccountInstruction, rentExemptMinimum } from "./chain.js";
+import { SYSVAR_CLOCK_ADDRESS, SYSVAR_RENT_ADDRESS } from "./constants.js";
 import { tokenAccountOf } from "./collectibles.js";
 import { VGachaError } from "./errors.js";
 import { getPageSize, type Config } from "./generated/accounts/index.js";
@@ -177,9 +178,6 @@ export async function keeperFloor(
   return refillFloor(pageRent, config.keeperMargin) + (need > BigInt(fund) ? need - BigInt(fund) : 0n);
 }
 
-const CLOCK = "SysvarC1ock11111111111111111111111111111111" as Address;
-const RENT = "SysvarRent111111111111111111111111111111111" as Address;
-
 /**
  * What refill_keeper and take_rent_surplus decide from, in one read, as the
  * program computes it: the config, the chain's clock, the keeper's and the
@@ -190,11 +188,11 @@ const RENT = "SysvarRent111111111111111111111111111111111" as Address;
 async function keeperState(rpc: ReadRpc, keeper: Address, programAddress: Address) {
   const [configAddress] = await findConfigPda({ programAddress });
   const [fundAddress] = await findRentFundPda({ programAddress });
-  const [cfgRaw, clock, rentRaw] = await fetchRawAccounts(rpc, [configAddress, CLOCK, RENT]);
+  const [cfgRaw, clock, rentRaw] = await fetchRawAccounts(rpc, [configAddress, SYSVAR_CLOCK_ADDRESS, SYSVAR_RENT_ADDRESS]);
   const { value: [keeperAcc, fundAcc] } = await rpc.getMultipleAccounts([keeper, fundAddress], { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 0, length: 0 } }).send();
   if (!cfgRaw) return null;
   const config = decodePoolConfig(cfgRaw.data);
-  const now = clock && clock.data.length >= 40 ? new DataView(clock.data.buffer, clock.data.byteOffset).getBigInt64(32, true) : 0n;
+  const now = clockFrom(clock?.data)?.unixTimestamp ?? 0n;
   const rentOf = rentFrom(rentRaw?.data ?? null);
   if (!rentOf) throw new VGachaError("RPC_UNTRUSTED", "the Rent sysvar could not be read");
   const pageRent = rentOf(getPageSize());

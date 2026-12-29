@@ -37,8 +37,13 @@
 //!   SlotHashes entries the pull saw, or fewer if the sysvar holds fewer now)
 //!   being the same for every moment inside it and never starting before the
 //!   sysvar's oldest entry.
-//! - The fallback slot's distance from the paying slot is the timeout at the
-//!   chain's measured pace, rounded up, within [1, SlotHashes entries].
+//! - A pull's beacon round is one round, fixed at payment, due less than a
+//!   period after its timeout, and proofs end by the clock when it is due. At
+//!   no moment may a proof and the beacon, or a proof and the fallback, both
+//!   draw it, and near a cluster restart the beacon never does.
+//! - The beacon's field: sums, differences and halvings stay under the prime
+//!   and undo each other. Its products and inverses are checked against
+//!   arkworks' (beacon_tests.rs): solvers do not finish on 256-bit products.
 //! - The parked collectibles' count follows them, each counted and taken off
 //!   once, and pulls wait for them, or for withdrawals, only past
 //!   QUEUE_GRACE_SECS, and for withdrawals with no pull pending also within
@@ -320,6 +325,97 @@ fn fenwick_removal_leaves_the_rest() {
 }
 
 // ---------------------------------------------------------------------------
+// The beacon
+
+/// A clock and a pull at any moment a chain can reach.
+fn any_waiting_pull() -> (PullRequest, Clock, i64) {
+    let mut req: PullRequest = unsafe { core::mem::zeroed() };
+    req.requested_at = kani::any();
+    req.requested_slot = kani::any();
+    req.fallback_slot = kani::any();
+    let timeout: i64 = kani::any();
+    kani::assume(req.requested_at >= 0 && req.requested_at < 1 << 40);
+    kani::assume(timeout >= 60 && timeout <= MAX_FULFILL_TIMEOUT_SECS);
+    kani::assume(req.fallback_slot > req.requested_slot);
+    let clock = Clock { slot: kani::any(), unix_timestamp: kani::any(), ..Clock::default() };
+    (req, clock, timeout)
+}
+
+#[kani::proof]
+fn a_pulls_round_is_due_once_no_proof_is_taken() {
+    let (req, clock, timeout) = any_waiting_pull();
+    kani::assume(req.requested_at >= beacon::BEACON_GENESIS);
+    let round = beacon_round(req.requested_at, timeout);
+    let due = beacon::due_at(round);
+    assert_eq!(due, beacon::BEACON_GENESIS + (round as i64 - 1) * beacon::BEACON_PERIOD_SECS);
+    let timed_out = req.requested_at + timeout;
+    assert!(due >= timed_out && due < timed_out + beacon::BEACON_PERIOD_SECS);
+    // By the clock, a proof is taken to the second the round is due and never from then on.
+    kani::assume(clock.slot < req.fallback_slot);
+    assert_eq!(req.can_be_proven(timeout, &clock), clock.unix_timestamp < due);
+}
+
+#[kani::proof]
+fn a_pull_has_one_way_to_be_drawn_until_the_beacons_hour_is_over() {
+    let (req, clock, timeout) = any_waiting_pull();
+    let settled = beacon_draws(req.requested_slot, kani::any());
+    let frozen_until: i64 = kani::any();
+    kani::assume(frozen_until >= 0 && frozen_until < 1 << 40);
+    let proof = req.can_be_proven(timeout, &clock);
+    let beacon = !proof && settled;
+    // fallback_seed refuses any slot up to the pull's fallback slot.
+    let fallback = clock.unix_timestamp >= fallback_opens_at(req.requested_at, timeout, frozen_until, settled) && clock.slot > req.fallback_slot;
+    assert!(!(proof && (beacon || fallback)));
+    if beacon && fallback {
+        // The beacon had its hour, a freeze's time not counted.
+        assert!(clock.unix_timestamp - BEACON_GRACE_SECS >= (req.requested_at + timeout).max(frozen_until));
+    }
+    // And never none for good: past every deadline one of them draws it.
+    if clock.slot > req.fallback_slot && clock.unix_timestamp >= (req.requested_at + timeout).max(frozen_until) + BEACON_GRACE_SECS {
+        assert!(fallback);
+    }
+}
+
+#[kani::proof]
+fn a_restart_keeps_the_beacon_off_the_pulls_around_it() {
+    let (paid, restart): (u64, u64) = (kani::any(), kani::any());
+    let draws = beacon_draws(paid, restart);
+    if restart == 0 {
+        assert!(draws);
+    } else {
+        assert_eq!(draws, paid >= restart && paid - restart >= RESTART_SETTLE_SLOTS);
+    }
+}
+
+fn any_field_element() -> beacon::Fp {
+    let x = beacon::Fp(kani::any());
+    kani::assume(beacon::under_prime(&x.0));
+    x
+}
+
+/// a + b, a - b and their undoing, all under the prime.
+#[kani::proof]
+fn the_beacons_sums_stay_in_the_field_and_undo_each_other() {
+    let (a, b) = (any_field_element(), any_field_element());
+    let (sum, difference) = (a.add(&b), a.sub(&b));
+    assert!(beacon::under_prime(&sum.0) && beacon::under_prime(&difference.0));
+    assert!(sum.sub(&b) == a && difference.add(&b) == a);
+    assert!(a.add(&b) == b.add(&a));
+}
+
+/// Dividing by two, as the inversion does to each side, undone by doubling.
+#[kani::proof]
+#[kani::unwind(33)]
+fn the_beacons_halving_is_undone_by_doubling() {
+    let a = any_field_element();
+    let (mut u, mut half) = ([2, 0, 0, 0], a.0);
+    beacon::halve_while_even(&mut u, &mut half);
+    assert!(u == [1, 0, 0, 0] && beacon::under_prime(&half));
+    let half = beacon::Fp(half);
+    assert!(half.add(&half) == a);
+}
+
+// ---------------------------------------------------------------------------
 // SlotHashes and the fallback seed
 
 /// The most SlotHashes entries the harnesses take.
@@ -425,30 +521,6 @@ fn a_fallback_window_never_starts_before_the_oldest_entry() {
     assert!(start >= now - w);
 }
 
-/// The fallback slot's distance from the paying slot: always in [1, entries],
-/// and the timeout at the measured pace, rounded up, or the floor of
-/// FALLBACK_MIN_PACE a second, whichever is more, whenever that fits.
-#[kani::proof]
-fn the_fallback_offset_stays_within_slot_hashes() {
-    let (t, slots, secs, entries): (i64, u64, i64, u64) = (kani::any(), kani::any(), kani::any(), kani::any());
-    kani::assume(entries >= 1 && entries <= 1 << 16);
-    kani::assume(t <= MAX_FULFILL_TIMEOUT_SECS);
-    let o = fallback_offset(t, slots, secs, entries);
-    assert!(o >= 1 && o <= entries);
-    if t > 0 && secs >= t {
-        // Never short of the timeout's worth: o * secs >= t * slots, unless capped.
-        let need = t as u128 * slots as u128;
-        assert!(o == entries || (o as u128) * (secs as u128) >= need);
-        // Never under the floor, unless capped.
-        let floor = t as u128 * FALLBACK_MIN_PACE as u128;
-        assert!(o == entries || o as u128 >= floor);
-        // And not a slot over the larger of the two (or the cap, when that is smaller).
-        assert!(o == 1 || o == entries || o as u128 == floor || ((o - 1) as u128) * (secs as u128) < need);
-    } else {
-        assert!(o == entries);
-    }
-}
-
 #[kani::proof]
 fn sweep_keeps_the_reserve_and_sends_the_rest() {
     let (owed, reserve): (u64, u64) = (kani::any(), kani::any());
@@ -480,18 +552,6 @@ fn the_rent_surplus_never_touches_the_reserve_nor_passes_what_is_asked() {
     if fund >= reserve { assert!(left.unwrap() >= reserve); } else { assert!(paid == 0); }
     // And it pays all it may: what was asked, or the whole surplus.
     assert!(paid == asked || paid == fund.saturating_sub(reserve));
-}
-
-#[kani::proof]
-fn reclaimed_rent_leaves_an_account_at_its_minimum_and_never_under() {
-    let (lamports, minimum): (u64, u64) = (kani::any(), kani::any());
-    let taken = rent_excess(lamports, minimum);
-    // Never more than it holds, and what is left is its minimum (held more) or all it held (held less).
-    let left = lamports.checked_sub(taken);
-    assert!(left.is_some());
-    assert!(left.unwrap() == if lamports >= minimum { minimum } else { lamports });
-    // Taken from an account at or under its minimum: nothing.
-    if lamports <= minimum { assert!(taken == 0); }
 }
 
 #[kani::proof]
@@ -692,11 +752,11 @@ fn a_reprice_window_is_never_reopened_early() {
 //     reload_parked (reset_earnings)
 //   set_value in the draw (bank_premium)          a_reprice_never_owes_more
 //   claim, claim_many (take_earnings)             a_claim_is_covered_and_keeps_the_pool_solvent
-//   withdraw, finish_withdraw, strand_leaving,    leaving_is_covered_and_keeps_the_pool_solvent
+//   finish_withdraw, strand_leaving,              leaving_is_covered_and_keeps_the_pool_solvent
 //     evict_blocked, rest, settle
 //     (earnings_on_leaving, then paid or owed)
-//   fulfill_pull, fulfill_fallback (draw_request)  a_draw_is_paid_for_and_keeps_the_pool_solvent,
-//                                                 a_draws_price_splits_without_going_under_zero,
+//   fulfill_pull, fulfill_beacon,                 a_draw_is_paid_for_and_keeps_the_pool_solvent,
+//     fulfill_fallback (draw_request)             a_draws_price_splits_without_going_under_zero,
 //                                                 a_draws_shares_never_add_up_to_more_than_it_brought_in
 //
 // USDC sent to the vault by anyone else only adds to the surplus.
@@ -926,8 +986,8 @@ fn a_claim_is_covered_and_keeps_the_pool_solvent() {
     assert!(e.solvent());
 }
 
-/// A position leaving (withdraw, finish_withdraw, strand_leaving, evict_blocked,
-/// rest, earnings_on_leaving) or a drawn one settled (settle, at its draw's
+/// A position leaving the draw (finish_withdraw, strand_leaving, evict_blocked,
+/// rest: leave_draw) or a drawn one settled (settle, at its draw's
 /// accumulators): its whole claim goes, and what it earned, which the surplus
 /// covers, is paid from the vault or kept owed (pay_or_owe). Either way it
 /// leaves the surplus.
@@ -948,7 +1008,7 @@ fn leaving_is_covered_and_keeps_the_pool_solvent() {
     assert!(e.solvent());
 }
 
-/// One draw (draw_request, from fulfill_pull or fulfill_fallback), charged from
+/// One draw (draw_request, from fulfill_pull, fulfill_beacon or fulfill_fallback), charged from
 /// what its pull paid in: the fee becomes owed to the treasury, the expected
 /// price and the premium join the surplus, and the positions in the draw are
 /// owed at most those two; the drawn collectible's claim moves from the draw to

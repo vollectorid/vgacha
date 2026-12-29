@@ -90,3 +90,9 @@ pub(crate) fn slot_hashes(slots: &[u64]) -> Vec<u8> {
     }
     d
 }
+
+/// `fallback_seed_within` with windows as long as the sysvar.
+#[cfg(test)]
+pub(crate) fn fallback_seed_in(data: &[u8], first: u64, now_slot: u64) -> Result<(u64, [u8; 32])> {
+    fallback_seed_within(data, first, now_slot, u64::MAX)
+}

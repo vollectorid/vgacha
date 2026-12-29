@@ -28,6 +28,7 @@ fn a_draw_costs_the_same_however_old_its_seed() {
         let attacker = w.attacker.insecure_clone();
         let fulfill = w.fulfill_ix(&attacker.pubkey(), id, w.proof_of(id), true);
         let expire = w.fulfill_fallback_ix(&attacker.pubkey(), id);
+        let by_beacon = w.fulfill_beacon_ix(&attacker.pubkey(), id, w.beacon_signature_of(&req));
         // Compute used by an instruction at a given slot and time, from the same pool state.
         let mut cost = |ix: &Instruction, slot: u64, time: i64| -> Option<u64> {
             w.svm = base.clone();
@@ -37,20 +38,24 @@ fn a_draw_costs_the_same_however_old_its_seed() {
             w.svm.set_sysvar(&c);
             w.svm.set_sysvar(&slot_hashes_at(slot));
             w.svm.expire_blockhash();
-            let tx = Transaction::new_signed_with_payer(std::slice::from_ref(ix), Some(&attacker.pubkey()), &[&attacker], w.svm.latest_blockhash());
+            let tx = Transaction::new_signed_with_payer(&[compute_limit_ix(MAX_COMPUTE), ix.clone()], Some(&attacker.pubkey()), &[&attacker], w.svm.latest_blockhash());
             w.svm.send_transaction(tx).ok().map(|m| m.compute_units_consumed)
         };
-        // Proof: from the slot after the pull's until the fallback becomes possible.
+        // Proof: from the slot after the pull's until its time to be proven ends.
         let first = req.fallback_slot;
         let proven: BTreeSet<u64> = (req.requested_slot + 1..first).step_by(7)
             .map(|slot| cost(&fulfill, slot, req.requested_at + 1).expect("a valid, timely proof was refused")).collect();
         // Fallback: across one window (one seed), with the seed ever further back.
-        let late = req.requested_at + cfg.fulfill_timeout_secs + 1;
+        let late = req.requested_at + cfg.fulfill_timeout_secs + vgacha::BEACON_GRACE_SECS;
         let fallback: BTreeSet<u64> = (first + 2..first + 450).step_by(7)
-            .map(|slot| cost(&expire, slot, late).expect("a pull past its timeout could not be drawn by the fallback")).collect();
-        eprintln!("  seed {s}: pull {id} of {} collectibles, proof {proven:?} CU, fallback {fallback:?} CU", req.count);
+            .map(|slot| cost(&expire, slot, late).expect("a pull an hour past its timeout could not be drawn by the fallback")).collect();
+        // Beacon: at any slot past the timeout.
+        let beacon: BTreeSet<u64> = (first..first + 2_000).step_by(97)
+            .map(|slot| cost(&by_beacon, slot, late).expect("a pull past its timeout could not be drawn by its beacon round")).collect();
+        eprintln!("  seed {s}: pull {id} of {} collectibles, proof {proven:?} CU, beacon {beacon:?} CU, fallback {fallback:?} CU", req.count);
         assert_eq!(proven.len(), 1, "a proven draw's compute changed with its seed's age: {proven:?}");
         assert_eq!(fallback.len(), 1, "a fallback draw's compute changed with its seed's age: {fallback:?}");
+        assert_eq!(beacon.len(), 1, "a beacon draw's compute changed with its age: {beacon:?}");
         checked += 1;
     }
     assert!(checked >= 3, "too few pools had a pull to draw ({checked})");

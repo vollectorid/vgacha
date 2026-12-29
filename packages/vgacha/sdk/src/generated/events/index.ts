@@ -30,6 +30,7 @@ export * from "./poolFrozen.js";
 export * from "./poolPaused.js";
 export * from "./pullCharged.js";
 export * from "./pullDrawn.js";
+export * from "./pullDrawnBeacon.js";
 export * from "./pullDrawnFallback.js";
 export * from "./pullRefunded.js";
 export * from "./pullRequested.js";

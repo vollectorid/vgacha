@@ -23,7 +23,7 @@ pub struct Params {
     pub min_value: u64,
     /// Highest value a collectible may have in the pool (USDC base units).
     pub max_value: u64,
-    /// Seconds a pull waits for its VRF proof before the fallback may draw it
+    /// Seconds a pull waits for its VRF proof before its beacon round draws it
     /// (60 to MAX_FULFILL_TIMEOUT_SECS).
     pub fulfill_timeout_secs: i64,
     /// While set: no deposits, new pulls, reloads, keeper refills or `strand_parked`.
@@ -409,11 +409,12 @@ pub struct PullRequest {
     /// Draws requested. `count` is the draws made, fewer if the price rose past
     /// `max_unit_price` first.
     pub requested_count: u8,
-    /// First slot whose hash may seed the fallback (`fallback_offset`). Proofs are
-    /// accepted only before it and the fallback only from it.
+    /// The slot its time to be proven ends at the latest (SlotHashes' length after
+    /// `requested_slot`, whose hash the proof needs), and the first whose hash may
+    /// seed the fallback.
     pub fallback_slot: u64,
-    /// Lamports set aside for whoever draws the pull by the fallback
-    /// (`fulfill_fallback`). If the proof comes, it returns to the player when the
+    /// Lamports set aside for whoever draws the pull without a proof
+    /// (`fulfill_beacon`, `fulfill_fallback`). If the proof comes, it returns to the player when the
     /// request closes.
     pub tip: u64,
     /// The fallback's window in slots: the SlotHashes length when paid (`fallback_seed_within`).
@@ -421,6 +422,16 @@ pub struct PullRequest {
     /// Reserved for future fields (zero), so a pull open across an upgrade keeps its
     /// size. Its rent returns to the player with the rest.
     pub reserved: [u8; 64],
+}
+
+impl PullRequest {
+    /// Whether its time to be proven still runs: until its beacon round is due by the
+    /// chain's clock (`beacon_round`), and by slots (`fallback_slot`). Once it is over
+    /// no proof is taken, and only then may the beacon or the fallback draw it, so no
+    /// pull has two draws open, nor any time between them with none.
+    pub(crate) fn can_be_proven(&self, timeout_secs: i64, clock: &Clock) -> bool {
+        clock.slot < self.fallback_slot && clock.unix_timestamp < beacon::due_at(beacon_round(self.requested_at, timeout_secs))
+    }
 }
 
 /// A permanent record of one program release (PDA `[RELEASE_SEED, index]`),

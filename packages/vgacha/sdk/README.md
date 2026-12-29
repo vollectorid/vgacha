@@ -14,14 +14,14 @@ proven with a VRF the program verifies on chain.
   - pull, wait for the draw and **verify it yourself**;
   - deposit (Metaplex Core and programmable NFTs), withdraw, claim, relist;
   - find a wallet's positions and open pulls, and follow the program's events live;
-  - draw a pull by the fallback when the pool's bot is down;
+  - draw a pull from drand's public beacon when the pool's bot is down;
   - run the keeper's chores, which anyone may run.
 - **Nothing is assumed.** Prices, fees, bounds, the timeout and the VRF key
   are read from the chain each time, and the arithmetic is the program's, to
   the unit.
 - **It is small.** Besides Kit it has three runtime dependencies, all pinned,
   [`@noble/curves`](https://github.com/paulmillr/noble-curves) and
-  `@noble/hashes` (audited, for the VRF check) and `@solana-program/token`
+  `@noble/hashes` (audited, for the VRF and beacon checks) and `@solana-program/token`
   (Anza's token program client). It runs in Node 22.12+, browsers, Deno, Bun
   and edge runtimes, and is developed and tested on Node 26 LTS.
 
@@ -187,14 +187,35 @@ const signed = await withVersionFallback(transactionVersionFor(wallet), (version
 instructions against what `send` will build. That is the version's size limit
 (`transactionSizeLimitOf`, 4,096 or 1,232 bytes, as `transactionSizeOf`
 measures it), at most 64 accounts (`MAX_TRANSACTION_ACCOUNTS`), at most
-`PACK_COMPUTE_BUDGET` (1.2M) by `estimateComputeUnits`, and the runtime's
+`PACK_COMPUTE_BUDGET` (1.2M) by `estimateComputeUnits`, the runtime's
 instruction trace, 64 instructions counting every one they call
-(`MAX_INSTRUCTION_TRACE`, by `estimateInstructionTrace`).
-`packInstructionGroups` packs groups of instructions with it. At version 1 a
-batch of draws is bounded by compute (about seven `fulfill_pull` a
-transaction), a batch of deposits by the trace (ten Core collectibles, two
-pNFTs), and at version 0 mostly by size. `reserve` leaves part of each
-limit free, for instructions another transaction will carry.
+(`MAX_INSTRUCTION_TRACE`, by `estimateInstructionTrace`), and the 10,000
+bytes of logs the runtime keeps (`MAX_LOG_BYTES`, by `estimateLogBytes`),
+since an event past the cut is in no log. The estimates are the most each
+instruction took in the program's own runs, and an instruction whose builder
+knows better carries its `cost` (a `CostedInstruction`).
+`packInstructionGroups` packs groups of instructions with it. `reserve`
+leaves part of each limit free, for instructions another transaction will
+carry.
+
+What a transaction carries at most, and what bounds it, with every
+collectible of a collection of its own, a separate fee payer, and room kept
+for a wallet (`WALLET_RESERVE`) and a tip:
+
+| Batch | Version 1 | Version 0 | Version 0, the pool's lookup table |
+|---|---|---|---|
+| Deposits, Core | 9 (logs) | 2 (size) | 3 |
+| Deposits, pNFT | 2 (logs) | 1 (size) | 1 (2 of one collection, its owner paying) |
+| Withdrawals, Core | 11 (logs) | 3 (size) | 4 |
+| Withdrawals, pNFT | 2 (trace, logs) | 1 (size) | 1 (2 of one rule set, their owner paying) |
+| Claims, each on a page of its own | 26 (accounts) | 6 (size) | 8 |
+| Claims, on one page | 32 (`MAX_CLAIM_BATCH`) | 12 (size) | 14 |
+| Settlements | 10, a whole pull | 3 (size) | 5 |
+| Draws (`getFulfillPullInstructions`, room for a tip alone) | 7 pulls of one, 5 of ten (compute) | 5 of one, 1 of ten (size) | the same |
+| Pages of `getReclaimRentInstructions` | 55 (accounts) | 18 (size) | 20 |
+
+An instruction list that cannot be split is refused instead.
+`getVaultProposalInstructions` throws `TOO_LARGE`, as `send` does.
 
 ### Multisig vaults
 
@@ -337,7 +358,8 @@ simulation (a failure then lands and pays its network fee).
    the collectibles it is drawn from plus the depositors' premium and the
    protocol fee. Whatever the player paid in above that comes back. The pull
    waits (`Awaiting`) for the pool's bot to prove its VRF. Past the pool's
-   timeout, anyone draws it by the fallback instead.
+   timeout, anyone draws it instead, from the round of
+   [drand](https://docs.drand.love/)'s public beacon fixed when it was paid.
 3. **The draw picks the collectibles** with odds of 1/value. Each collectible
    drawn is settled (`getSettleInstructions`, by anyone). It then becomes the
    player's, held in custody (`Held`), and its depositor is paid what it
@@ -459,15 +481,15 @@ with `fetchOpenPulls(rpc, { player })`.
 
 **Finishing a pull without the pool's bot.** The bot draws, settles and pays
 back within seconds. When it does not, any wallet can. The wallet that signs
-pays the fees and gets nothing but the small tip a pull sets aside for its
-fallback draw. Offer your users this, or run it for them:
+pays the fees and gets nothing but the small tip a pull sets aside for a draw
+without a proof. Offer your users this, or run it for them:
 
 ```ts
 for (const pull of await fetchOpenPulls(rpc, { player })) {
   if (pull.data.status === RequestStatus.Awaiting) {
-    // Past the pool's timeout, it is drawn from a slot hash fixed when it was paid (null until then).
-    const fallback = await getFulfillFallbackInstructions({ rpc, submitter: anyone });
-    if (fallback) await send(fallback.instructions, anyone);
+    // Past the pool's timeout, it is drawn from the beacon's round fixed when it was paid (null until that is out).
+    const late = await getLateDrawInstructions({ rpc, submitter: anyone });
+    if (late) await send(late.instructions, anyone);
     continue; // drawn, and settled on the next pass
   }
   for (const ixs of (await getSettleInstructions({ rpc, request: pull.address, settler: anyone })).transactions) {
@@ -484,12 +506,11 @@ at (`fitsInOneTransaction`; at version 0 a pull of ten collectibles from as
 many depositors takes more than one). The refund is paid only into a USDC
 account of the player's that can take it, so anyone else gets `null` while
 the player has none (a missing account is made only when the player sends
-its own refund, and a new one when its usual one is frozen). The fallback
-draws pulls in the order they were paid, so a pull waits for the ones before
-it. Run it again until the player's own is drawn. The repository's
-`node scripts/vgacha/rescue.mjs finish <wallet> --keypair <file>` does the
-same from a command line (any wallet with SOL for the fees can run it for any
-other).
+its own refund, and a new one when its usual one is frozen). Pulls are drawn
+in the order they were paid, so a pull waits for the ones before it. Run it
+again until the player's own is drawn. The repository's `node
+scripts/vgacha/rescue.mjs finish <wallet> --keypair <file>` does the same from
+a command line (any wallet with SOL for the fees can run it for any other).
 
 `autoRelistMax` sets a standing order, so every collectible drawn that is
 valued at most that much goes straight back into the pool as the player's
@@ -505,17 +526,18 @@ if (!pull) throw new Error("no pull at that address");
 const { key } = await fetchVrfKeyForPull(rpc, pull); // the key in force when it was paid
 const check = verifyPull(pull, key, { request: openAccount, slotHashes }); // both optional
 check.valid;  // true only for what was proven (below)
-check.how;    // "proof": the pool's VRF; "fallback": drawn past its timeout from a slot hash
-check.checks; // { proof, alpha, seedSlot, fallbackSlot, fallbackHash, collectibles }: "passed", "failed" or "unchecked"
+check.how;    // "proof": the pool's VRF; past its timeout, "beacon": a round of drand's, or "fallback": a slot hash
+check.checks; // { proof, alpha, seedSlot, beacon, beaconRound, fallbackSlot, fallbackHash, collectibles }: "passed", "failed" or "unchecked"
 check.seed;   // the 64-byte seed the program drew the collectibles with
 ```
 
 **Where it is read from.** `fetchPullResult` reads the program's own events in
 the pull's payment and draw transactions, and only those the program itself
 emitted. They are `PullRequested` (the input), `PullDrawn` and `PullSeeded`
-(the proof and the slot hash) or `PullDrawnFallback`, and `CollectibleDrawn`
-for each collectible. The program checked the input and the slot hash on
-chain before emitting them. Events stay in Solana's transaction history for
+(the proof and the slot hash), `PullDrawnBeacon` (the round, its signature
+and what fixed it) or `PullDrawnFallback`, and `CollectibleDrawn` for each
+collectible. The program checked what drew the pull on chain before emitting
+it. Events stay in Solana's transaction history for
 good, so any pull can be checked at any time against an RPC that serves
 history (archive providers do, back to the network's start). The slot hashes
 themselves are kept by the chain for only about three and a half minutes,
@@ -525,6 +547,11 @@ which is why `slotHashes` is optional.
 here and no check that ran failed.
 
 - For a proven draw, the VRF proof verifies for `pull.alpha` under the key.
+- For a draw by the beacon, the signature is drand's for its round
+  (`verifyBeacon`, under the network's public key), and the round is the one
+  the payment fixed (`beaconRoundOf`, from when it was paid and the pool's
+  timeout then, both in `PullDrawnBeacon`). Both hold for good, so it can be
+  proven years later.
 - For a fallback draw, its slot is at or past the request's fallback slot and
   its hash is the SlotHashes sysvar's. That needs the open request account
   (`request`) and the sysvar's bytes (`slotHashes`) read while they still
@@ -555,8 +582,8 @@ program does, mixing the VRF output with the hash of the slot the pull was
 paid in, which nobody knew when it was signed.
 
 **Reading a pull.** `waitForDraw` resolves only with a complete pull, one
-that is drawn, names every collectible and has its proof or fallback hash
-read (`isPullComplete`). While the RPC's history lags behind the account, it
+that is drawn, names every collectible and has its proof, or what drew it
+without one, read (`isPullComplete`). While the RPC's history lags behind the account, it
 reads the history again until the deadline, then throws `TIMEOUT` with what
 it read in `context.pull`. An RPC that refuses (403) or keeps failing
 (429, 5xx) fails it with its own error. Anyone can add transactions
@@ -593,8 +620,8 @@ withdrawals.skipped; // [{ asset, error }]: error.code NOT_IN_POOL, NOT_YOURS or
 
 The many-builders (`getClaimManyInstructions`, `getDepositManyInstructions`,
 `getWithdrawManyInstructions`) fill each transaction while it fits as
-`createSender` builds it (`fitsInOneTransaction` checks size, accounts and
-compute). Pass the `version` you will send at, and `feePayer` when another
+`createSender` builds it (`fitsInOneTransaction` checks size, accounts,
+compute, the instruction trace and the logs). Pass the `version` you will send at, and `feePayer` when another
 wallet pays the fees, so the transactions are sized for them. The owner's
 USDC account is made only when it is missing, once, in the first
 transaction.
@@ -627,7 +654,7 @@ collectible's own account, whether a collectible is `held`, `frozen` or `gone`
 
 Anyone may run the chores the pool's own bot runs. Every payment goes where
 the program says. The caller gets none of it, apart from the tip a pull sets
-aside for its fallback draw, and pays only the network fees, with one
+aside for whoever draws it without a proof, and pays only the network fees, with one
 exception. An eviction, a rest or a set-aside withdrawal that pays earnings
 to a depositor with no USDC account also creates that account at the caller's
 cost (a token account's rent, about 0.0015 SOL at today's rate, which stays
@@ -643,7 +670,7 @@ applies to every one of these instructions, is judged by the chain's clock
 
 | Chore | What it does |
 |---|---|
-| `getFulfillFallbackInstructions` | Draws the oldest pull past its fallback slot by the fallback, from a slot hash nobody chose, and its sender gets the tip the pull set aside for it. No player depends on the pool's bot. The program fixes that slot when the pull is paid (its timeout at the chain's measured pace, within what SlotHashes holds) and keeps it in the request (`fallbackSlot`), and the builder returns `null` until the chain is past it. |
+| `getLateDrawInstructions` | Draws the oldest pull once it can no longer be proven, and its sender gets the tip the pull set aside for it. No player depends on the pool's bot. The pull is drawn from the round of drand's beacon fixed when it was paid (the first due once its timeout is over, `beaconRoundOf`), whose signature the builder reads from the network's public endpoints, checks, and hands to the program, which verifies it (`fulfill_beacon`). A round has one signature, published for good, so the draw is the same whoever sends it and whenever. It returns `null` until the round is out, and throws `BEACON_UNAVAILABLE` when no endpoint gives it. `beaconSignature` puts your own reader in place of `fetchBeaconSignature`. From an hour after the timeout (or after a freeze that outlasted it), or from its fallback slot for a pull paid within a day of a cluster restart (`beaconDraws`), it draws by a slot hash instead (`fulfill_fallback`). |
 | `getSettleInstructions` | Settles a drawn pull, so its collectibles become the player's and its depositors are paid. One instruction list per transaction, packed for the version sent at. A depositor whose USDC account is missing gets one (made by the program). One whose account cannot take a payment (frozen, or another owner's) has its earnings kept in its Owed account, so a settlement is never blocked and the settler pays only its fee. |
 | `getRefundPullInstructions` | Pays a drawn pull's player back what it paid in and was not charged, into a USDC account of the player's that can take it (`null` for anyone but the player while it has none). When the player sends it and its account cannot receive, it opens a new one, at a fresh keypair or at `newPlayerUsdc` when given (a vault's ephemeral signer). The pull closes once it is settled and paid back. |
 | `getFinishWithdrawInstructions` | Completes a withdrawal (a collectible in the draw always leaves this way), once no draw is pending. |
@@ -700,7 +727,7 @@ Give a second transport (an endpoint for getProgramAccounts, say)
 `{ floor: transport.floor }` to share the floor.
 
 **Program-account scans.** Every scan of the SDK (`fetchProgramAccounts`,
-`fetchPoolAccounts`, `fetchPositions`, `fetchOpenPulls`, the fallback draw's
+`fetchPoolAccounts`, `fetchPositions`, `fetchOpenPulls`, the late draw's
 queue) reads with getProgramAccounts, unless you set a reader for an RPC with
 a paged or cheaper extension. Set it once at start-up, and it applies to
 every scan. Return null to let a scan read the usual way.
@@ -776,11 +803,11 @@ left out (a `switch` on `VGachaErrorCode` with a `never` default).
 | `EXITS_FIRST` | A withdrawal is going through first, and pulls open again in a few seconds. |
 | `PARKED_FIRST` | Relisted collectibles are going back into the draw first, and pulls open again in a few seconds. |
 | `REPRICES_FIRST` | The pool's prices are being updated first (a reprice window), and pulls open again within a few minutes. |
-| `NOT_ENOUGH_SOL` | The wallet cannot cover the SOL a pull sets aside (its request's rent and each collectible's position rent, at today's rent, and the fallback's tip), its network fee (`signatureFeeOf`, computed locally) and its own rent-exempt minimum. A priority fee comes on top. |
+| `NOT_ENOUGH_SOL` | The wallet cannot cover the SOL a pull sets aside (its request's rent and each collectible's position rent, at today's rent, and its tip), its network fee (`signatureFeeOf`, computed locally) and its own rent-exempt minimum. A priority fee comes on top. |
 | `RPC_UNTRUSTED` | The RPC reported a rent no chain has charged, or no Rent sysvar, so nothing is built on it. |
 | `POOL_TOO_SMALL` | Fewer free collectibles than the pool's minimum for pulls. |
 | `INVALID_COUNT` | A pull count outside 1 to 10. |
-| `INVALID_TIP` | A fallback tip over `MAX_TIP` (0.01 SOL), taken to be a mistake (SOL given for lamports). |
+| `INVALID_TIP` | A tip over `MAX_TIP` (0.01 SOL), taken to be a mistake (SOL given for lamports). |
 | `INVALID_OPTIONS` | Options that cannot be used, such as address lookup tables for a version 1 transaction, a VRF proof that is not 80 bytes, a priority fee that is not a whole number of micro-lamports (or a floor above the ceiling), a `maxUnitPrice` over twice the live price (`MAX_UNIT_PRICE_FACTOR`), or an `autoRelistMax` over the pool's greatest value. |
 | `NOT_A_POOL_ACCOUNT` | Bytes given to `decodePoolAccount` that are not an account of the kind named. |
 | `NOT_A_COLLECTIBLE` | The address is neither a Core asset nor a mint. |
@@ -797,6 +824,7 @@ left out (a `switch` on `VGachaErrorCode` with a `never` default).
 | `MISSING_ACCOUNT` | An account the program needs is not on chain. |
 | `USDC_ACCOUNT_UNUSABLE` | Your USDC account cannot take or make a payment (frozen, or another owner's). Pass `usdcAccount` to `getClaimOwedInstructions`, or `playerUsdc` to `getPullInstructions`. Claims and withdrawals of many collectibles refuse to build until it can. |
 | `POOL_MOVED` | The pool changed between the reads a draw was planned from (a collectible came or went), so build it again. |
+| `BEACON_UNAVAILABLE` | The beacon's round that draws a pull is out, and no endpoint gave its signature (the message says how each failed). Try again in a moment. |
 | `TIMEOUT` | A wait ran out (`send`'s `timeoutMs`, on either confirmation path, or `waitForDraw`'s). The transaction may still land, so look it up or send the same instructions again. |
 | `TRANSACTION_EXPIRED` | The blockhash expired, a node past the expiry has no record of the transaction, and no attempt was left, so nothing was charged. Send the same instructions again, and never build a new pull for it. |
 | `ABORTED` | `abortSignal` stopped a send (`context.signature` is set when it had gone out, and it may still land). |
@@ -891,8 +919,9 @@ describes, instead of opening a public issue.
 | Accounts and scans | `decodePoolAccount` (a `PoolAccountKind`), `decodePositionData`, `decodePlayerStateData`, `decodeAllowedCollectionData`, `discriminatorOf`, `GROWABLE_ACCOUNTS`, `growableSizeOf`, `ACCOUNT_OFFSETS`, `fetchProgramAccounts`, `fetchPoolAccounts`, `fetchPullRequestById`, `useProgramAccountsReader` (a `ProgramAccountsReader`; `AccountFilter`, `ScannedAccount`), `findShortAccounts`, `findProgramDataAddress`, `fetchDeploySlot`, `BPF_LOADER_UPGRADEABLE_ADDRESS` |
 | Pricing (pure) | `pullPrice` (null past a u64, where the program refuses the pull), `expectedValue`, `quoteOf`, `pullMarginBps`, `drawRiseBps`, `aheadDraws`, `expectedPullTotal`, `maxUnitPriceFor`, `feeOf`, `oddsOf`, `weightOf`, `listingOdds` (a `ListingOdds`, with a collectible's chance on a draw, its average wait and what it is paid on average, were it listed now), `positionEarnings` (what a position in the draw has earned, as the program pays it), `drawnEarnings` (a drawn collectible's, up to its own draw), `premiumWeightOf`, `expectedPremiumBps` (the premium a collectible at that price is paid on average over its whole stay, in basis points, not a yearly rate), `underPriceOdds` (its chance of a loss, how often it is paid less than its price by the time it is drawn), `isqrt`, `valueBounds` (a `ValueBounds`), `nextPriceCheck`, `restLine`, `isUnderRestLine`, `repriceHold`; constants `MIN_MARGIN_BPS`, `MAX_MARGIN_BPS` (equal to `MAX_DRAW_RISE_BPS`), `AHEAD_DRAWS`, `SIGNING_SECS`, `PRICE_CHECK_CYCLE_SECS`, `REST_BELOW_BPS`; types `PriceInputs`, `MarginInputs`, `WeightMoments`, `ValueFloors` |
 | Earnings kept | `getClaimOwedInstructions`, `findOwedPda`, `fetchMaybeOwed`, `tokenAccountUsable` |
-| Pulls | `getPullInstructions` (a `PullPlan`; `MAX_TIP`, `SIGNATURE_FEE_REFERENCE`, `MAX_UNIT_PRICE_FACTOR`), `signatureFeeOf`, `waitForDraw`, `fetchPullResult` (a `PullResult`; `PullHistoryOptions`), `isPullComplete`, `fetchOpenPulls`, `fetchUnsettledAssets` (collectibles drawn and not settled yet), `getSettleInstructions` (`{ transactions, skipped }`), `getRefundPullInstructions` (its `playerUsdc`), `getFulfillFallbackInstructions`, `decodePullRequestData` / `fetchMaybePullRequestAnyLayout` (a PullRequest at any layout the program reads) |
-| Verifying and drawing | `verifyPull` (a `PullCheck`, its `checks` each a `CheckResult`; `VerifyPullOptions`), `verifyPullDraw` (a `PullReplay`), `pullAlpha`, `slotHashBefore`, `fetchVrfKeyForPull`, `fetchVrfKeyChanges` (a `VrfKeyChange`), `vrfKeyAt`, `verifyProof`, `stringToPoint`, `hashCandidateToPoint`, `tryAndIncrement`, `seededBeta`, `fallbackBeta`, `planDraws` (`PlannedDraw`, `DrawPricing`, `MAX_PAGES`), `drawPricing`, `drawState` (a `DrawState`), `drawStateAgrees`, `cloneDrawState`, `fallbackSeedFrom`, `fallbackFirstSlot`, `oldestSlotHash`, `slotHashIn`, `getFulfillPullInstructions` (the bot's draw, the proof and the pages) |
+| Pulls | `getPullInstructions` (a `PullPlan`; `MAX_TIP`, `SIGNATURE_FEE_REFERENCE`, `MAX_UNIT_PRICE_FACTOR`), `signatureFeeOf`, `waitForDraw`, `fetchPullResult` (a `PullResult`; `PullHistoryOptions`), `isPullComplete`, `fetchOpenPulls`, `fetchUnsettledAssets` (collectibles drawn and not settled yet), `getSettleInstructions` (`{ transactions, skipped }`), `getRefundPullInstructions` (its `playerUsdc`), `getLateDrawInstructions` (a `LateDraw`, its `randomness` a `LateRandomness`), `decodePullRequestData` / `fetchMaybePullRequestAnyLayout` (a PullRequest at any layout the program reads) |
+| Verifying and drawing | `verifyPull` (a `PullCheck`, its `checks` each a `CheckResult`; `VerifyPullOptions`), `verifyPullDraw` (a `PullReplay`), `pullAlpha`, `slotHashBefore`, `fetchVrfKeyForPull`, `fetchVrfKeyChanges` (a `VrfKeyChange`), `vrfKeyAt`, `verifyProof`, `stringToPoint`, `hashCandidateToPoint`, `tryAndIncrement`, `seededBeta`, `beaconBeta`, `fallbackBeta`, `planDraws` (`PlannedDraw`, `DrawPricing`, `MAX_PAGES`), `drawPricing`, `drawState` (a `DrawState`), `drawStateAgrees`, `cloneDrawState`, `fallbackSeedFrom`, `oldestSlotHash`, `slotHashIn`, `getFulfillPullInstructions` (the bot's draw, the proof and the pages), `getFulfillLateInstructions` and `lateBeta` (a draw past the timeout) |
+| The beacon | `BEACON` (the network: its chain hash, public key, genesis, period and endpoints), `beaconRoundOf`, `beaconRoundTime`, `verifyBeacon`, `fetchBeaconSignature` (`BeaconOptions`), `beaconDraws`, `canBeProven`, `fallbackOpensAt`, `BEACON_GRACE_SECS`, `RESTART_SETTLE_SLOTS` |
 | Collectibles | `getDepositInstructions`, `getDepositManyInstructions`, `getWithdrawInstructions`, `getWithdrawManyInstructions`, `getClaimInstructions`, `getClaimManyInstructions` (the many-builders take `feePayer`; `SkippedCollectible`), `getRelistInstructions`, `getRestInstructions`, `fetchPositions`, `fetchPositionsByOwner`, `fetchCollectibleState` (a `CollectibleState`) |
 | Keepers | `getTakeRentSurplusInstructions`, `getFinishWithdrawInstructions`, `getStrandLeavingInstructions`, `getReloadParkedInstructions`, `getStrandParkedInstructions`, `strandDue`, `getRefundPullInstructions`, `getSweepFeesInstructions`, `getReclaimRentInstructions`, `findBlockedCollectibles`, `getEvictBlockedInstructions`, `getRestInstructions` |
 | Price authority and the pool's keeper | `planPages` (a `PageSpot`, where a first value puts a collectible, with a new page opened when all are full), `getSetValueInstructions`, `keeperFloor`, `refillFloor`, `KEEPER_CUSHION`, `getRefillKeeperInstructions`, `fetchRentFund` (a `RentFundState`), `rentSurplusCap`, `RENT_FUND_RESERVE_PAGES` |
@@ -901,14 +930,14 @@ describes, instead of opening a public issue.
 | Instructions read back | `poolInstructionName`, `decodePoolInstruction` (a `DecodedPoolInstruction`) |
 | Collectible bytes (pure) | `coreCollectibleState`, `pnftCollectibleState`, `coreFrozen` (bytes the program cannot read count as blocked), `coreOwner`, `coreCollection`, `verifiedCollectionOf`, `ruleSetOf`, `pnftTransferAccounts`, `collectibleKindOf` |
 | Addresses | `tokenAccountOf` (a wallet's associated token account), `metadataAddress`, `editionAddress`, `tokenRecordAddress`, the generated `findXPda` |
-| Chain | `rentFrom` (rent-exempt minimums from the Rent sysvar's bytes), `rentExemptMinimum`, `RENT_REFERENCE`, `RENT_SANITY`, `fetchMsPerSlot`, `READ_TRANSACTION`, `createAccountInstruction`, `freshTokenAccountInstructions`, `withoutRepeatedAtaCreates` |
+| Chain | `rentFrom` (rent-exempt minimums from the Rent sysvar's bytes), `clockFrom` (the slot and time from the Clock sysvar's), `rentExemptMinimum`, `RENT_REFERENCE`, `RENT_SANITY`, `fetchMsPerSlot`, `READ_TRANSACTION`, `createAccountInstruction`, `freshTokenAccountInstructions`, `withoutRepeatedAtaCreates` |
 | Events | `eventsFromLogs`, `decodeEvent` (a `PoolEvent`), `watchPoolEvents`, `transactionOf` |
 | Sending | `createSender` (a `Send`; version 1 by default, `version: 0` on request; limits measured as compute plus 10% and 5,000 units, `withHeadroom`, and account data plus 10% and 16 KiB, `withDataHeadroom`; subscription or polling confirmation within `timeoutMs`; `SendOptions`, `DEFAULT_SEND_TIMEOUT_MS`), `sendBatches`, `withHeadroom`, `withDataHeadroom`, `outgrewItsLimits`, `priorityFeeLamportsFor`, `computeUnitPriceFor` |
 | Priority fees | `recentPriorityFee` and `priorityFeeFromSamples` (`PriorityFeeOptions`, `PriorityFeeSample`, `MAX_FEE_ACCOUNTS`), `PriorityFeeEstimator` (`PriorityFeeContext`), `PriorityFeeChoice`, `contendedAccountsOf` (the pool's shared accounts a transaction writes, which `"auto"` reads the fee for), `writableAccountsOf`, `DEFAULT_MIN_PRIORITY_FEE`, `DEFAULT_MAX_PRIORITY_FEE`, `DEFAULT_FEE_ESCALATION` |
-| Transaction versions and sizes | `createVGachaTransactionMessage` (`MessageLimits`), `transactionVersionFor` (`WalletSigningFeature`), `withVersionFallback`, `isUserRejection`, `fitsInOneTransaction`, `transactionSizeOf`, `transactionSizeLimitOf`, `packInstructionGroups` (`PackShape`), `estimateComputeUnits`, `accountsLockedBy`; `TransactionVersionChoice`, `TransactionShape` (`{ version, addressLookupTables, reserve }`, the many-builders take it), `TransactionReserve`, `WALLET_RESERVE`, `SQUADS_VAULT_RESERVE`; `DEFAULT_TRANSACTION_VERSION`, `MAX_COMPUTE_UNITS`, `MAX_LOADED_DATA`, `MAX_TRANSACTION_ACCOUNTS`, `PACK_COMPUTE_BUDGET` |
+| Transaction versions and sizes | `createVGachaTransactionMessage` (`MessageLimits`), `transactionVersionFor` (`WalletSigningFeature`), `withVersionFallback`, `isUserRejection`, `fitsInOneTransaction`, `transactionSizeOf`, `transactionSizeLimitOf`, `packInstructionGroups` (`PackShape`), `estimateComputeUnits`, `estimateInstructionTrace`, `estimateLogBytes`, `CostedInstruction` (its `cost`, an `InstructionCost`; `SETTLE_COST`), `accountsLockedBy`; `TransactionVersionChoice`, `TransactionShape` (`{ version, addressLookupTables, reserve }`, the many-builders take it), `TransactionReserve`, `WALLET_RESERVE`, `SQUADS_VAULT_RESERVE`; `DEFAULT_TRANSACTION_VERSION`, `MAX_COMPUTE_UNITS`, `MAX_LOADED_DATA`, `MAX_TRANSACTION_ACCOUNTS`, `MAX_INSTRUCTION_TRACE`, `MAX_LOG_BYTES`, `PACK_COMPUTE_BUDGET` |
 | RPC transport | `createMonotonicTransport` (a `MonotonicTransport`; `SlotFloor`), `raiseSlotFloor`, `isUnreachable`, `classifyRpcError` (an `RpcFailure`) |
 | Errors | `VGachaError` (its `code` is a `VGachaErrorCode`, one of `VGACHA_ERROR_CODES`), `isVGachaError`, `programErrorCode`, `explainError` (both take `ProgramErrorOptions`, which is `{ transactionMessage, programAddress }`), `explainErrorCode`, `isNetworkError`, `programErrorFrom`, `programErrorFromLogs`, `programErrorInfo` (a `ProgramErrorInfo`), `asTransactionFailure` |
-| Constants | `VGACHA_PROGRAM_ADDRESS` (the deployed program), `PositionStatus`, `RequestStatus`, `CollectibleKind`, `MAX_PULLS`, `MAX_CLAIM_BATCH`, `QUEUE_GRACE_SECS`, `EXIT_PRIORITY_SECS`, `STRAND_AFTER_SECS`, `FREEZE_SECS`, `FREEZE_OPEN_SECS`, `REPRICE_GRACE_SECS`, `REPRICE_HOLD_SECS`, `REPRICE_COOLDOWN_SECS`, `VALUE_BAND_SECS`, `VALUE_BAND_FACTOR`, `WEIGHT_SCALE`, `ACC_SCALE`, `PREMIUM_WEIGHT_CAP_VALUE`, `BPS`, `USDC_DECIMALS`, `MPL_CORE_PROGRAM_ADDRESS`, `TOKEN_METADATA_PROGRAM_ADDRESS`, `TOKEN_AUTH_RULES_PROGRAM_ADDRESS`, `SYSVAR_INSTRUCTIONS_ADDRESS` |
+| Constants | `VGACHA_PROGRAM_ADDRESS` (the deployed program), `PositionStatus`, `RequestStatus`, `CollectibleKind`, `MAX_PULLS`, `MAX_CLAIM_BATCH`, `MAX_FULFILL_TIMEOUT_SECS`, `QUEUE_GRACE_SECS`, `EXIT_PRIORITY_SECS`, `STRAND_AFTER_SECS`, `FREEZE_SECS`, `FREEZE_OPEN_SECS`, `REPRICE_GRACE_SECS`, `REPRICE_HOLD_SECS`, `REPRICE_COOLDOWN_SECS`, `VALUE_BAND_SECS`, `VALUE_BAND_FACTOR`, `WEIGHT_SCALE`, `ACC_SCALE`, `PREMIUM_WEIGHT_CAP_VALUE`, `BPS`, `USDC_DECIMALS`, `MPL_CORE_PROGRAM_ADDRESS`, `TOKEN_METADATA_PROGRAM_ADDRESS`, `TOKEN_AUTH_RULES_PROGRAM_ADDRESS`, `SYSVAR_INSTRUCTIONS_ADDRESS`, `SYSVAR_CLOCK_ADDRESS`, `SYSVAR_RENT_ADDRESS`, `SYSVAR_SLOT_HASHES_ADDRESS`, `SYSVAR_LAST_RESTART_SLOT_ADDRESS` |
 | Generated | `getXInstruction(Async)`, `fetchX`, `findXPda`, `getXSize` (an account's size, `getPageSize` and `getRootSize` included), `getXEncoder` / `getXDecoder`, `X_DISCRIMINATOR`, `getXEventDecoder`, `VGACHA_ERROR__*`, `vgachaProgram()` (a Kit client plugin) |
 | `/prover` | `prove`, `vrfPublicKey` |
 | `/governance` | `fetchPendingChanges` (a `PendingChange`), `describeChange` (a `ChangeAction`), `fetchReleases` (a `ReleaseView`), `releaseView`, `findReleasePda`, `fetchUpgradeAuthority`, `fetchVerification` (a `Verification`; `VERIFY_API_URL`), `decodeMultisig`, `decodeProposal`, `decodeVaultTransaction` (its `addressTableLookups`; an instruction naming accounts from them is described as `opaque`, a loader Close as `close`, both `undocumented`), `decodeConfigTransaction`, `findMultisigVaultPda`, `binaryHash`, `extensionNeeded`, `getExtendProgramInstruction`, `MIN_EXTEND_BYTES`, `getUpgradeProposalInstructions`, `getVaultProposalInstructions`, `SQUADS_INSTRUCTION_DISCRIMINATORS`, `getGuardianActionInstructions` (a `GuardianAction`), `SQUADS_V4_PROGRAM_ADDRESS`, `BPF_LOADER_UPGRADEABLE_ADDRESS` |
@@ -959,6 +988,9 @@ The tests check the SDK offline (`npm run check`, which CI runs):
   the program's own Rust prover (`test/rust-prover.test.ts`, when
   `examples/vrf_prove` is built; `VRF_PROVE` names it), with tampered
   proofs, non-canonical encodings and small-order points refused;
+- the beacon's check against 64 of drand's own rounds, for no other round and
+  in no other bytes, its endpoints down, late or wrong, and a pull's round and
+  deadlines against the program's;
 - seeds, prices and draw plans against the program's own replay;
 - collectible states against 130 real mainnet collectibles;
 - the send path at versions 1 and 0 (each instruction family through the
@@ -986,7 +1018,7 @@ Before each release the maintainers also run every flow through the SDK
 against the program on a local validator mirroring mainnet and on devnet
 (Core collectibles and a pNFT, refused and retried pulls, the bot's proof,
 settling, claims and relists, an issuer freezing, moving and burning
-collectibles in the draw, and the fallback draw).
+collectibles in the draw, and a pull the bot left, drawn by the beacon).
 
 ## Terms
 

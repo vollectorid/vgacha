@@ -30,8 +30,12 @@
 //!   - `flows`: multi-step helpers the actions and tests share;
 //!   - `invariants`: `check`, after every step, and `drain`, the exit every run ends with;
 //!   - `driver`: the random step, the freeze probes and the random-run tests;
-//!   - the targeted tests, by topic: `compute`, `rent_and_accounts`,
+//!   - the targeted tests, by topic: `compute`, `beacon`, `rent_and_accounts`,
 //!     `pricing_and_resting`, `freeze_and_reprice`, `returns`, `keeper`, `edges`.
+//!
+//! Only drand's network can sign its rounds, so the binary runs with one change:
+//! its 128 bytes of the beacon's key are the tests' own (`world::with_beacon_key`).
+//! `beacon` also runs it untouched on real rounds.
 //!
 //! Requires mainnet bytes prepared by scripts/vgacha/fuzz-prepare.sh:
 //!   FUZZ_FIXTURES=<dir> cargo test --release --test fuzz_sequences -- --include-ignored
@@ -46,7 +50,7 @@
 //!     steps, the seeds side by side, one per core, FUZZ_THREADS at most);
 //!   - FUZZ_SEED_BASE: offsets the seeds, to skip those covered by earlier runs;
 //!   - FUZZ_MAX_PULL: the most collectibles a random pull asks for (default 4, at most MAX_PULLS);
-//!   - FUZZ_PAGE_SLOTS: slots per page for every test (by default the random
+//!   - FUZZ_PAGE_SLOTS: slots per page for every test that does not fill pages (by default the random
 //!     runs draw it from the seed, the targeted tests use 8);
 //!   - FUZZ_ALL_FEATURES=1: every feature gate the runtime knows, not only mainnet's active ones;
 //!   - FUZZ_PROGRAM: the program binary to load instead of target/deploy/vgacha.so;
@@ -57,6 +61,7 @@
 //!     6 and 120); SPREAD_WHY, when set, prints why a measured transaction was refused.
 
 mod actions;
+mod beacon;
 mod compute;
 mod driver;
 mod edges;
@@ -78,10 +83,10 @@ use base64::Engine;
 use litesvm::LiteSVM;
 use solana_account::Account;
 use solana_clock::Clock;
-use solana_epoch_schedule::EpochSchedule;
 use solana_hash::Hash;
 use solana_instruction::Instruction;
 use solana_keypair::Keypair;
+use solana_last_restart_slot::LastRestartSlot;
 use solana_loader_v3_interface::state::UpgradeableLoaderState;
 use solana_rent::Rent;
 use solana_sdk_ids::bpf_loader_upgradeable;

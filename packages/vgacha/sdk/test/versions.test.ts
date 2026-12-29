@@ -13,7 +13,7 @@ import {
 } from "@solana/kit";
 import {
   createVGachaTransactionMessage, estimateComputeUnits, findConfigPda, fitsInOneTransaction, getClaimManyInstructionAsync, getDepositInstructionAsync,
-  getDepositPnftInstructionAsync, getFulfillFallbackInstructionAsync, getFulfillPullInstructions, getReclaimRentInstructionAsync, getRefundPullInstructionAsync,
+  getDepositPnftInstructionAsync, getFulfillBeaconInstructionAsync, getFulfillFallbackInstructionAsync, getFulfillPullInstructions, getReclaimRentInstructionAsync, getRefundPullInstructionAsync,
   getRequestPullInstructionAsync, getSetParamsInstruction, getSetValueInstructionAsync, getSettleInstructionAsync, getWithdrawInstructionAsync, MAX_COMPUTE_UNITS,
   packInstructionGroups, PACK_COMPUTE_BUDGET, paramsOf, decodePoolConfig, pnftTransferAccounts, transactionSizeLimitOf, transactionSizeOf, withHeadroom,
 } from "../src/index.js";
@@ -50,6 +50,7 @@ async function families(payer: TransactionSigner) {
     withdraw: [await getWithdrawInstructionAsync({ depositor: s(depositor!), root: root!, page: page!, position: (await addrs(1))[0]!, asset: asset!, collection: collection!, depositorUsdc: usdc! })],
     claimMany: [withTail(await getClaimManyInstructionAsync({ depositor: s(depositor!), depositorUsdc: usdc! }), claimPairs)],
     fulfill: await getFulfillPullInstructions({ submitter: payer, root: root!, request: request!, proof: new Uint8Array(80).fill(7), pages: pages.slice(0, 3) }),
+    beacon: [withTail(await getFulfillBeaconInstructionAsync({ submitter: payer, root: root!, request: request!, signature: new Uint8Array(64) }), pages.slice(0, 10).map((p) => ({ address: p, role: AccountRole.WRITABLE })))],
     fallback: [withTail(await getFulfillFallbackInstructionAsync({ submitter: payer, root: root!, request: request! }), pages.slice(0, 2).map((p) => ({ address: p, role: AccountRole.WRITABLE })))],
     reclaim: [withTail(await getReclaimRentInstructionAsync({ root: root! }), pages.map((p) => ({ address: p, role: AccountRole.WRITABLE })))],
     setValue: [await getSetValueInstructionAsync({ priceAuthority: s(owner!), root: root!, page: page!, position: (await addrs(1))[0]!, allowed: (await addrs(1))[0]!, value: 7n, expectedValue: 0n })],
@@ -117,11 +118,11 @@ describe("batches of draws, packed per version", () => {
   /** Pulls drawn on a large pool. Each lands on `pagesEach` pages of `pool`, with a request of its own. */
   async function draws(n: number, pagesEach: number, pool: Address[], payer: TransactionSigner, root: Address) {
     return Promise.all(Array.from({ length: n }, async (_, i) => getFulfillPullInstructions({
-      submitter: payer, root, request: (await addrs(1))[0]!, proof: new Uint8Array(80).fill(i), pages: Array.from({ length: pagesEach }, (_, k) => pool[(i * pagesEach + k) % pool.length]!),
+      submitter: payer, root, request: (await addrs(1))[0]!, proof: new Uint8Array(80).fill(i), pages: Array.from({ length: pagesEach }, (_, k) => pool[(i * pagesEach + k) % pool.length]!), draws: pagesEach,
     })));
   }
 
-  it("at version 1, compute bounds a batch: seven pulls, about 166,000 units each, within the 1.4M ceiling with headroom", async () => {
+  it("at version 1, compute bounds a batch: seven pulls of two, about 168,000 units each, within the 1.4M ceiling with headroom", async () => {
     const payer = await generateKeyPairSigner();
     const pool = await addrs(40), root = (await addrs(1))[0]!;
     const batches = packInstructionGroups(await draws(20, 2, pool, payer, root), payer, [], { version: 1 });

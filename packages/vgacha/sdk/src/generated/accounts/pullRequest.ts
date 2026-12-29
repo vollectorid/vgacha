@@ -124,13 +124,14 @@ export type PullRequest = {
    */
   requestedCount: number;
   /**
-   * First slot whose hash may seed the fallback (`fallback_offset`). Proofs are
-   * accepted only before it and the fallback only from it.
+   * The slot its time to be proven ends at the latest (SlotHashes' length after
+   * `requested_slot`, whose hash the proof needs), and the first whose hash may
+   * seed the fallback.
    */
   fallbackSlot: bigint;
   /**
-   * Lamports set aside for whoever draws the pull by the fallback
-   * (`fulfill_fallback`). If the proof comes, it returns to the player when the
+   * Lamports set aside for whoever draws the pull without a proof
+   * (`fulfill_beacon`, `fulfill_fallback`). If the proof comes, it returns to the player when the
    * request closes.
    */
   tip: bigint;
@@ -201,13 +202,14 @@ export type PullRequestArgs = {
    */
   requestedCount: number;
   /**
-   * First slot whose hash may seed the fallback (`fallback_offset`). Proofs are
-   * accepted only before it and the fallback only from it.
+   * The slot its time to be proven ends at the latest (SlotHashes' length after
+   * `requested_slot`, whose hash the proof needs), and the first whose hash may
+   * seed the fallback.
    */
   fallbackSlot: number | bigint;
   /**
-   * Lamports set aside for whoever draws the pull by the fallback
-   * (`fulfill_fallback`). If the proof comes, it returns to the player when the
+   * Lamports set aside for whoever draws the pull without a proof
+   * (`fulfill_beacon`, `fulfill_fallback`). If the proof comes, it returns to the player when the
    * request closes.
    */
   tip: number | bigint;

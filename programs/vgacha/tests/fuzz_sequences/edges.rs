@@ -56,7 +56,7 @@ fn nothing_the_treasury_does_can_stop_a_draw() {
 
 /// A pull's deadlines come from the timeout in force when it was paid. The
 /// admin cannot move them while it waits (so cannot reopen the proof window
-/// once the fallback's draw is public, or push the fallback further away).
+/// once its beacon round is out, or make another round draw it).
 #[test]
 #[ignore = "needs FUZZ_FIXTURES: scripts/vgacha/fuzz-prepare.sh"]
 fn the_timeout_never_moves_under_a_waiting_pull() {
@@ -182,6 +182,7 @@ fn a_page_fills_and_the_next_opens_at_the_exact_edges() {
     /// Where the root keeps its page count, after the account's discriminator.
     const ROOT_PAGE_COUNT: Range<usize> = 8..12;
     let fix = fixtures();
+    pages_of_8();
     let mut w = setup(&fix, SEED);
     assert_eq!(w.config().page_slots, 8, "the targeted tests' page size");
     let pricer = w.pricer.insecure_clone();
@@ -369,8 +370,8 @@ fn deposit_pnft_takes_only_a_one_of_one_pnft() {
 /// collectible or more than MAX_PULLS (BadCount), priced past its maximum
 /// (PriceMoved), for more than the free collectibles (NotEnoughCollectibles) or with fewer
 /// free than the pool's minimum (PoolTooSmall); a waiting pull refunded
-/// (NothingToRefund), settled (BadRequestState), drawn by the fallback before
-/// its slot (FallbackNotReady), by its proof in its own slot (SeedNotReady) or
+/// (NothingToRefund), settled (BadRequestState), drawn by the beacon or the
+/// fallback within its timeout (FallbackNotReady), by its proof in its own slot (SeedNotReady) or
 /// without its pages (MissingPage); the keeper's refills with refills turned
 /// off (KeeperNotSet), with the keeper over its floor (KeeperNotLow), from fees
 /// while the rent fund has a surplus (RentSurplusFirst), from the fund with
@@ -383,6 +384,7 @@ fn each_refusal_names_its_reason() {
     const SEED: u64 = 0x4e41_4d45_0000_0001;
     const SOL: u64 = 1_000_000_000;
     let fix = fixtures();
+    pages_of_8();
     let mut w = setup(&fix, SEED);
     let pricer = w.pricer.insecure_clone();
     let admin = w.admin.insecure_clone();
@@ -455,6 +457,8 @@ fn each_refusal_names_its_reason() {
     w.fails_with("a settlement of a pull not drawn yet", vec![i], &[&stranger], E::BadRequestState);
     let i = w.fulfill_fallback_ix(&stranger.pubkey(), id);
     w.fails_with("the fallback before the pull's fallback slot", vec![i], &[&stranger], E::FallbackNotReady);
+    let i = w.fulfill_beacon_ix(&stranger.pubkey(), id, w.beacon_signature_of(&w.request(id).unwrap()));
+    w.fails_with("the beacon while the pull can still be proven", vec![i], &[&stranger], E::FallbackNotReady);
     let i = w.fulfill_ix(&stranger.pubkey(), id, w.proof_of(id), true);
     w.fails_with("a proof in the pull's own slot, its hash not yet in SlotHashes", vec![i], &[&stranger], E::SeedNotReady);
     w.warp(1);
@@ -581,6 +585,69 @@ fn a_withdrawal_is_set_aside_only_after_its_own_wait() {
     let i = strand(&w, late);
     assert!(w.send("strand_leaving", vec![i], &[&stranger]), "strand_leaving after its own wait: {}", w.last_err);
     assert_eq!(w.position(&late).unwrap().status, STUCK);
+    w.check(1);
+}
+
+/// A collectible its issuer froze, out of the draw, stays its depositor's: it
+/// cannot leave while it is frozen, says so, and leaves once it is thawed,
+/// with no other count of the pool touched.
+#[test]
+#[ignore = "needs FUZZ_FIXTURES: scripts/vgacha/fuzz-prepare.sh"]
+fn a_frozen_collectible_leaves_once_its_issuer_thaws_it() {
+    const SEED: u64 = 0x5eed_0000_0000_0006;
+    let fix = fixtures();
+    let mut w = setup(&fix, SEED);
+    let stranger = w.attacker.insecure_clone();
+    let assets = w.pool_of(9, 100 * USD);
+    let asset = *assets.iter().find(|a| w.issuer_freezes(**a)).expect("a collection with a frozen collectible in the fixtures");
+    let pos = w.position(&asset).unwrap();
+    let owner = w.wallet(&pos.depositor).unwrap().insecure_clone();
+    let i = w.evict_ix(&stranger.pubkey(), asset, w.to_usdc(&pos.depositor));
+    assert!(w.send("evict_blocked", vec![i], &[&stranger]), "evict_blocked: {}", w.last_err);
+    assert_eq!(w.position(&asset).unwrap().status, STUCK);
+    let i = w.withdraw_ix(&owner.pubkey(), asset);
+    w.fails_with("withdraw a collectible still frozen", vec![i], &[&owner], E::StillFrozen);
+    let counts = |w: &World| { let c = w.config(); (c.active_count, c.pricing_count, c.held_count, c.resting_count, c.leaving_count, c.pending_collectibles) };
+    let before = counts(&w);
+    let c = w.collectibles.iter_mut().find(|c| c.asset == asset).unwrap();
+    let thawed = c.saved.take().unwrap();
+    let mut acct = w.svm.get_account(&asset).unwrap();
+    acct.data = thawed;
+    w.svm.set_account(asset, acct).unwrap();
+    let i = w.withdraw_ix(&owner.pubkey(), asset);
+    assert!(w.send("withdraw", vec![i], &[&owner]), "withdraw once thawed: {}", w.last_err);
+    assert_eq!((w.holder(&asset), w.position(&asset).is_none(), counts(&w)), (owner.pubkey(), true, before));
+    w.check(1);
+}
+
+/// Whoever settles a draw is repaid for the USDC account it makes the
+/// depositor out of that collectible's own rent, and the depositor gets
+/// exactly the rest, with more of the pull still to settle or none.
+#[test]
+#[ignore = "needs FUZZ_FIXTURES: scripts/vgacha/fuzz-prepare.sh"]
+fn a_settler_is_repaid_from_the_collectibles_own_rent() {
+    const SEED: u64 = 0x5eed_0000_0000_0007;
+    let fix = fixtures();
+    let mut w = setup(&fix, SEED);
+    let player = w.actors[0].insecure_clone();
+    // Each collectible from a wallet with no USDC account yet.
+    let spares: Vec<_> = w.spare_core(&fix).into_iter().take(6).collect();
+    assert_eq!(spares.len(), 6, "too few spare collectibles in the fixtures");
+    let pricer = w.pricer.insecure_clone();
+    for spare in spares {
+        let owner = w.new_wallet();
+        let asset = w.take_spare(spare, &owner.pubkey());
+        w.admit_every_collection();
+        w.deposit_held(asset);
+        let i = w.value_ix(asset, 100 * USD, 0);
+        assert!(w.send("set_value", vec![i], &[&pricer]), "set_value: {}", w.last_err);
+    }
+    assert!(w.pull(&player, 3), "pull: {}", w.last_err);
+    w.warp(1);
+    assert!(w.prove_next(), "draw: {}", w.last_err);
+    // `settle` checks, to the lamport, what the settler spent and the depositor got.
+    for _ in 0..3 { w.settle(); }
+    assert_eq!(w.noted("settle: made the depositor's USDC account"), 3);
     w.check(1);
 }
 

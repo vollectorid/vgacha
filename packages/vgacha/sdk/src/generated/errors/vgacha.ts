@@ -107,13 +107,13 @@ export const VGACHA_ERROR__BAD_BATCH = 0x179b; // 6043
 export const VGACHA_ERROR__BELOW_ENTRY_MINIMUM = 0x179c; // 6044
 /** ExitsFirst: Withdrawals are going through first, and pulls resume in a moment */
 export const VGACHA_ERROR__EXITS_FIRST = 0x179d; // 6045
-/** FallbackNotReady: The slot whose hash draws this pull has not been reached yet */
+/** FallbackNotReady: Too soon. This pull waits for its proof until its timeout, then for its beacon round, and the fallback opens an hour after the timeout */
 export const VGACHA_ERROR__FALLBACK_NOT_READY = 0x179e; // 6046
 /** BadRelease: A release needs its version, commit and notes (280 bytes at most), and a buffer of the upgrade authority whose code hashes to the hash given */
 export const VGACHA_ERROR__BAD_RELEASE = 0x179f; // 6047
-/** SeedNotReady: This pull's own slot hash is not in SlotHashes yet, or is past it and the fallback draws the pull */
+/** SeedNotReady: This pull's own slot hash is not in SlotHashes yet, or has left it, and the pull is drawn without a proof */
 export const VGACHA_ERROR__SEED_NOT_READY = 0x17a0; // 6048
-/** ProofTooLate: Past this point the pull is drawn by the fallback, not by a proof */
+/** ProofTooLate: This pull's time to be proven is over, so it is drawn without a proof */
 export const VGACHA_ERROR__PROOF_TOO_LATE = 0x17a1; // 6049
 /** TooSoonToStrand: Too soon to strand. A collectible is set aside or returned only after STRAND_AFTER_SECS of the pool running (not paused or frozen), and a withdrawal only with no draw pending */
 export const VGACHA_ERROR__TOO_SOON_TO_STRAND = 0x17a2; // 6050
@@ -175,10 +175,15 @@ export const VGACHA_ERROR__NOTHING_TO_RECLAIM = 0x17bd; // 6077
 export const VGACHA_ERROR__NOT_CORE_PROGRAM = 0x17be; // 6078
 /** TotalsMismatch: The pool's totals and its draw tree disagree, so this was refused and nothing changed */
 export const VGACHA_ERROR__TOTALS_MISMATCH = 0x17bf; // 6079
+/** BadBeacon: Not the beacon's signature of the round that draws this pull */
+export const VGACHA_ERROR__BAD_BEACON = 0x17c0; // 6080
+/** BeaconUnsettled: The cluster restarted too close to this pull for the beacon, so the fallback draws it */
+export const VGACHA_ERROR__BEACON_UNSETTLED = 0x17c1; // 6081
 
 export type VGachaProgramErrorCode =
   | typeof VGACHA_ERROR__ALREADY_SETTLED
   | typeof VGACHA_ERROR__BAD_BATCH
+  | typeof VGACHA_ERROR__BAD_BEACON
   | typeof VGACHA_ERROR__BAD_COUNT
   | typeof VGACHA_ERROR__BAD_DRAW_INDEX
   | typeof VGACHA_ERROR__BAD_PROOF
@@ -186,6 +191,7 @@ export type VGachaProgramErrorCode =
   | typeof VGACHA_ERROR__BAD_REQUEST_STATE
   | typeof VGACHA_ERROR__BAD_SYSVAR
   | typeof VGACHA_ERROR__BAD_VRF_KEY
+  | typeof VGACHA_ERROR__BEACON_UNSETTLED
   | typeof VGACHA_ERROR__BELOW_ASK
   | typeof VGACHA_ERROR__BELOW_ENTRY_MINIMUM
   | typeof VGACHA_ERROR__COLLECTIBLE_NOT_BLOCKED
@@ -261,6 +267,7 @@ export type VGachaProgramErrorCode =
 const vgachaErrorMessages: Record<VGachaProgramErrorCode, string> = {
   [VGACHA_ERROR__ALREADY_SETTLED]: `This draw is already settled`,
   [VGACHA_ERROR__BAD_BATCH]: `A batch must be [page, position] pairs, each position once, at most 32`,
+  [VGACHA_ERROR__BAD_BEACON]: `Not the beacon's signature of the round that draws this pull`,
   [VGACHA_ERROR__BAD_COUNT]: `Between 1 and 10 pulls per request`,
   [VGACHA_ERROR__BAD_DRAW_INDEX]: `No such draw in this request`,
   [VGACHA_ERROR__BAD_PROOF]: `The VRF proof does not verify`,
@@ -268,13 +275,14 @@ const vgachaErrorMessages: Record<VGachaProgramErrorCode, string> = {
   [VGACHA_ERROR__BAD_REQUEST_STATE]: `Request is not in the right state`,
   [VGACHA_ERROR__BAD_SYSVAR]: `Wrong sysvar account`,
   [VGACHA_ERROR__BAD_VRF_KEY]: `Not a usable VRF public key`,
+  [VGACHA_ERROR__BEACON_UNSETTLED]: `The cluster restarted too close to this pull for the beacon, so the fallback draws it`,
   [VGACHA_ERROR__BELOW_ASK]: `This value is under the least the collectible's depositor accepts, so the collectible stays out for its depositor to take back`,
   [VGACHA_ERROR__BELOW_ENTRY_MINIMUM]: `A collectible from a wallet must be valued at the pool's entry minimum or more`,
   [VGACHA_ERROR__COLLECTIBLE_NOT_BLOCKED]: `This collectible is still the pool's and free to move. Only one its issuer froze, moved or burned can be evicted`,
   [VGACHA_ERROR__CORE_MALFORMED]: `Core account data could not be read`,
   [VGACHA_ERROR__DRAW_PENDING]: `A paid pull is waiting for its proof`,
   [VGACHA_ERROR__EXITS_FIRST]: `Withdrawals are going through first, and pulls resume in a moment`,
-  [VGACHA_ERROR__FALLBACK_NOT_READY]: `The slot whose hash draws this pull has not been reached yet`,
+  [VGACHA_ERROR__FALLBACK_NOT_READY]: `Too soon. This pull waits for its proof until its timeout, then for its beacon round, and the fallback opens an hour after the timeout`,
   [VGACHA_ERROR__FREED_SLOT_FIRST]: `A never-used slot is taken only once no freed slot is left. Use a page with a freed one`,
   [VGACHA_ERROR__FREEZE_TOO_SOON]: `The guardian may freeze the pool again only once it has been open 3 days since the last freeze ended`,
   [VGACHA_ERROR__FROZEN]: `The pool is frozen by its guardian, and nothing moves until the freeze ends (at most 10 days)`,
@@ -317,12 +325,12 @@ const vgachaErrorMessages: Record<VGachaProgramErrorCode, string> = {
   [VGACHA_ERROR__POSITION_DRAWN]: `This collectible was drawn and leaves the draw once its pull settles`,
   [VGACHA_ERROR__POSITION_STUCK]: `This collectible is stuck in custody (frozen, moved or set aside) and takes no value`,
   [VGACHA_ERROR__PRICE_MOVED]: `The pull price is now above the most the player agreed to pay`,
-  [VGACHA_ERROR__PROOF_TOO_LATE]: `Past this point the pull is drawn by the fallback, not by a proof`,
+  [VGACHA_ERROR__PROOF_TOO_LATE]: `This pull's time to be proven is over, so it is drawn without a proof`,
   [VGACHA_ERROR__RENT_FUND_SHORT]: `The rent fund cannot pay for a new page yet`,
   [VGACHA_ERROR__RENT_SURPLUS_FIRST]: `The rent fund's surplus goes to the keeper first. Call take_rent_surplus, then refill_keeper`,
   [VGACHA_ERROR__REPRICES_FIRST]: `Prices in the draw are being updated first, and pulls resume in a few minutes`,
   [VGACHA_ERROR__REPRICE_WINDOW_TOO_SOON]: `A reprice window is open, or the last one ended less than an hour ago`,
-  [VGACHA_ERROR__SEED_NOT_READY]: `This pull's own slot hash is not in SlotHashes yet, or is past it and the fallback draws the pull`,
+  [VGACHA_ERROR__SEED_NOT_READY]: `This pull's own slot hash is not in SlotHashes yet, or has left it, and the pull is drawn without a proof`,
   [VGACHA_ERROR__STALE_NONCE]: `This pull's number is not the wallet's next. It was already paid (a resend), or another pull of this wallet went first`,
   [VGACHA_ERROR__STALE_SETTINGS]: `The settings changed since this was built (a pause, or another change). Build it again on the settings as they are`,
   [VGACHA_ERROR__STALE_VALUE]: `The collectible's value is no longer the one this price was built on (a later price landed first, or the collectible was withdrawn and deposited again). Read it again`,
@@ -451,6 +459,8 @@ const vgachaErrorNames: Record<VGachaProgramErrorCode, string> = {
   6077: "NothingToReclaim",
   6078: "NotCoreProgram",
   6079: "TotalsMismatch",
+  6080: "BadBeacon",
+  6081: "BeaconUnsettled",
 };
 
 /** The program's name for an error code (for example "StaleNonce"), as its logs give it. */

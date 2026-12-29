@@ -54,7 +54,8 @@ for t in idl.get("types", []):
 idl["events"] = sorted(strip(events), key=lambda e: e["name"])
 idl["types"] = sorted(strip(list(types.values())), key=lambda t: t["name"])
 idl["errors"] = strip(errors)
-idl["metadata"]["description"] = "VGacha: a pool of tokenized collectibles. Depositors list collectibles, paid from every pull; players pull at the pool's expected value plus the depositors' premium and a fee, drawn with an on-chain verified VRF."
+# The crate's own words (Cargo.toml), so there is one description to keep.
+idl["metadata"]["description"] = re.search(r'^description = "(.*)"$', open("programs/vgacha/Cargo.toml").read(), re.M).group(1)
 json.dump(idl, open(out, "w"), indent=2)
 open(out, "a").write("\n")
 print(f"{len(idl['instructions'])} instructions, {len(idl['accounts'])} accounts, {len(idl['events'])} events, {len(idl['types'])} types, {len(idl['errors'])} errors")

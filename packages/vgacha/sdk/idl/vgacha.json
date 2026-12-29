@@ -2,9 +2,9 @@
   "address": "VGacha7NWJ7bmy5RN4F2UhW1sbUugBKjyftr6RbmaRc",
   "metadata": {
     "name": "vgacha",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "spec": "0.1.0",
-    "description": "VGacha: a pool of tokenized collectibles. Depositors list collectibles, paid from every pull; players pull at the pool's expected value plus the depositors' premium and a fee, drawn with an on-chain verified VRF."
+    "description": "The program behind VGacha, a community gacha on Solana. List a collectible and it is paid from every pull, or pull for a chance at any collectible in the pool."
   },
   "instructions": [
     {
@@ -1160,7 +1160,7 @@
         "Return to the rent fund what the root and the pages hold above their",
         "rent-exempt minimum at the chain's current rent. Each was funded at the",
         "rent of its day, and rent falls (SIMD-0437: from 6,960 to 696 lamports a",
-        "byte, in steps; 5,080 now). Without this, what a page (about 172 KB) or",
+        "byte, in steps; 2,575 in December 2026). Without this, what a page (about 172 KB) or",
         "the root holds above its minimum could never come back. The root always",
         "gives up its excess; `remaining_accounts` holds any number of pages",
         "(writable, each once), each checked (`page_of_root`: owned by this",
@@ -3986,8 +3986,8 @@
         "per pull up front; each draw is charged the price at that draw and the rest is",
         "refunded (`refund_pull`). Drawn collectibles valued at most `auto_relist_max`",
         "(0 for none) are relisted for the player at settlement. Also sets aside the",
-        "drawn positions' rent and `tip` lamports for whoever draws the pull by the",
-        "fallback. `nonce` must be the player's next `PlayerState` nonce; it also",
+        "drawn positions' rent and `tip` lamports for whoever draws the pull without a",
+        "proof. `nonce` must be the player's next `PlayerState` nonce; it also",
         "addresses the request, so concurrent players never contend for an address."
       ],
       "discriminator": [
@@ -4273,13 +4273,121 @@
       ]
     },
     {
+      "name": "fulfill_beacon",
+      "docs": [
+        "Draw the oldest pending pull without a proof, once its time to be proven is",
+        "over (the bot is down or withholding the proof). Permissionless; the sender",
+        "earns the pull's `tip`. `signature` is drand's for the pull's round",
+        "(`beacon_round`), fixed at payment and unknown then. A round has one signature,",
+        "published for good, so the draw is the same whoever sends it and whenever.",
+        "Never refunded, since a refund would let the VRF key holder withhold proofs",
+        "for the draws it dislikes."
+      ],
+      "discriminator": [
+        17,
+        82,
+        219,
+        45,
+        13,
+        116,
+        26,
+        16
+      ],
+      "accounts": [
+        {
+          "name": "submitter",
+          "docs": [
+            "Anyone, once the pull's round is out: receives the pull's tip."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "docs": [
+            "The pool's config (PDA `[\"config\"]`), which names the root (has_one): holds the next",
+            "pull to draw, and its totals follow the draws."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "root",
+          "docs": [
+            "The draw's root, the one the config names: the drawn collectibles leave it. Every page",
+            "the draws land on follows, writable, in the remaining accounts."
+          ],
+          "writable": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "request",
+          "docs": [
+            "The oldest pending pull (PDA `[\"pull\", player, nonce]`): records the draws, the amount",
+            "charged and the refund, and pays the tip."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  117,
+                  108,
+                  108
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "request.player",
+                "account": "PullRequest"
+              },
+              {
+                "kind": "account",
+                "path": "request.nonce",
+                "account": "PullRequest"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "signature",
+          "type": {
+            "array": [
+              "u8",
+              64
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "fulfill_fallback",
       "docs": [
-        "Draw the oldest pending pull without a proof, once its fallback slot has",
-        "passed (the bot is down or withholding the proof). Permissionless; the sender",
-        "earns the pull's `tip`. The seed is a slot hash fixed at payment",
-        "(`fallback_seed`) and unknown then. Never refunded, since a refund would let the",
-        "VRF key holder withhold proofs for the draws it dislikes."
+        "Draw the oldest pending pull from a slot hash when the beacon cannot: from",
+        "BEACON_GRACE_SECS after its timeout (or after a freeze that outlasted it), or",
+        "from its fallback slot if it was paid just after a cluster restart (`beacon_draws`). Permissionless; the",
+        "sender earns the pull's `tip`. The hash is one per window of slots",
+        "(`fallback_seed`), unknown when the pull was paid."
       ],
       "discriminator": [
         113,
@@ -4295,7 +4403,7 @@
         {
           "name": "submitter",
           "docs": [
-            "Anyone, once the pull's fallback slot has passed: receives the pull's tip."
+            "Anyone, once the fallback is open: receives the pull's tip."
           ],
           "writable": true,
           "signer": true
@@ -4368,7 +4476,7 @@
         {
           "name": "slot_hashes",
           "docs": [
-            "The SlotHashes sysvar: the draw's seed is a slot hash from it, fixed at payment."
+            "The SlotHashes sysvar: the draw's seed is a slot hash from it."
           ],
           "address": "SysvarS1otHashes111111111111111111111111111"
         }
@@ -5974,7 +6082,7 @@
           {
             "name": "fulfill_timeout_secs",
             "docs": [
-              "Seconds a pull waits for its VRF proof before the fallback may draw it",
+              "Seconds a pull waits for its VRF proof before its beacon round draws it",
               "(60 to MAX_FULFILL_TIMEOUT_SECS)."
             ],
             "type": "i64"
@@ -6279,6 +6387,44 @@
     },
     {
       "docs": [
+        "A pull not proven in time was drawn by the beacon: `signature` is drand's for",
+        "`round`, the first one due `fulfill_timeout_secs` after `requested_at`, when",
+        "the pull was paid. Anyone can verify it against the network's public key, for good."
+      ],
+      "name": "PullDrawnBeacon",
+      "type": {
+        "fields": [
+          {
+            "name": "id",
+            "type": "u64"
+          },
+          {
+            "name": "round",
+            "type": "u64"
+          },
+          {
+            "name": "signature",
+            "type": {
+              "array": [
+                "u8",
+                64
+              ]
+            }
+          },
+          {
+            "name": "requested_at",
+            "type": "i64"
+          },
+          {
+            "name": "fulfill_timeout_secs",
+            "type": "i64"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "docs": [
         "A pull was drawn by the fallback. The hash of `slot` (the first slot of its",
         "window that has one) seeded the draw, checkable against SlotHashes."
       ],
@@ -6501,16 +6647,17 @@
           {
             "name": "fallback_slot",
             "docs": [
-              "First slot whose hash may seed the fallback (`fallback_offset`). Proofs are",
-              "accepted only before it and the fallback only from it."
+              "The slot its time to be proven ends at the latest (SlotHashes' length after",
+              "`requested_slot`, whose hash the proof needs), and the first whose hash may",
+              "seed the fallback."
             ],
             "type": "u64"
           },
           {
             "name": "tip",
             "docs": [
-              "Lamports set aside for whoever draws the pull by the fallback",
-              "(`fulfill_fallback`). If the proof comes, it returns to the player when the",
+              "Lamports set aside for whoever draws the pull without a proof",
+              "(`fulfill_beacon`, `fulfill_fallback`). If the proof comes, it returns to the player when the",
               "request closes."
             ],
             "type": "u64"
@@ -7381,6 +7528,19 @@
     },
     {
       "discriminator": [
+        38,
+        166,
+        10,
+        39,
+        42,
+        174,
+        87,
+        241
+      ],
+      "name": "PullDrawnBeacon"
+    },
+    {
+      "discriminator": [
         68,
         17,
         158,
@@ -7822,7 +7982,7 @@
     {
       "code": 6046,
       "name": "FallbackNotReady",
-      "msg": "The slot whose hash draws this pull has not been reached yet"
+      "msg": "Too soon. This pull waits for its proof until its timeout, then for its beacon round, and the fallback opens an hour after the timeout"
     },
     {
       "code": 6047,
@@ -7832,12 +7992,12 @@
     {
       "code": 6048,
       "name": "SeedNotReady",
-      "msg": "This pull's own slot hash is not in SlotHashes yet, or is past it and the fallback draws the pull"
+      "msg": "This pull's own slot hash is not in SlotHashes yet, or has left it, and the pull is drawn without a proof"
     },
     {
       "code": 6049,
       "name": "ProofTooLate",
-      "msg": "Past this point the pull is drawn by the fallback, not by a proof"
+      "msg": "This pull's time to be proven is over, so it is drawn without a proof"
     },
     {
       "code": 6050,
@@ -7988,6 +8148,16 @@
       "code": 6079,
       "name": "TotalsMismatch",
       "msg": "The pool's totals and its draw tree disagree, so this was refused and nothing changed"
+    },
+    {
+      "code": 6080,
+      "name": "BadBeacon",
+      "msg": "Not the beacon's signature of the round that draws this pull"
+    },
+    {
+      "code": 6081,
+      "name": "BeaconUnsettled",
+      "msg": "The cluster restarted too close to this pull for the beacon, so the fallback draws it"
     }
   ]
 }

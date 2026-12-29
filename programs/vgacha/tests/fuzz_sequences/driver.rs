@@ -8,7 +8,7 @@ type Action = fn(&mut World);
 /// The ordinary steps and their weights. A step draws below the total weight
 /// and takes the action whose share holds the draw, in this order, so the
 /// order and weights fix which action a seed's draw selects.
-const STEPS: [(usize, Action); 30] = [
+const STEPS: [(usize, Action); 31] = [
     (18, World::deposit),
     (12, World::set_value),
     (6, |w| w.withdraw(false)),
@@ -18,7 +18,8 @@ const STEPS: [(usize, Action); 30] = [
     (10, World::settle),
     (2, World::refund_pull),
     (4, World::relist),
-    (3, World::fulfill_fallback),
+    (2, World::fulfill_beacon),
+    (1, World::fulfill_fallback),
     (2, World::claim),
     (2, World::claim_many),
     (5, World::reload_parked),
@@ -52,7 +53,7 @@ const STEP_WEIGHT: usize = {
 };
 
 /// The ordinary actions a probe tries while the guardian's freeze holds.
-pub const PROBES: [Action; 20] = [
+pub const PROBES: [Action; 21] = [
     World::deposit,
     World::set_value,
     |w| w.withdraw(false),
@@ -73,6 +74,7 @@ pub const PROBES: [Action; 20] = [
     |w| match w.rng.below(3) { 0 => w.refill_keeper(), 1 => w.take_rent_surplus(), _ => w.reclaim_rent() },
     World::reprice_window,
     World::claim_owed,
+    World::fulfill_beacon,
 ];
 // Probe indexes the freeze test names.
 pub const PROBE_DEPOSIT: usize = 0;
@@ -177,12 +179,11 @@ fn run(fix: &Path, seed: u64, steps: usize, prepare: impl FnOnce(&mut World)) ->
 }
 
 /// The chain changes underneath the pool: slots arrive far faster or slower than
-/// mainnet's 2.5 per second (each pull measures its epoch's slot rate to fix its
-/// fallback slot), and rent varies between a tenth and double while pulls are
-/// open. Every invariant must hold after every step, every pull must still be
-/// drawn (by proof, or by the fallback once due), and everything must drain
-/// back to its owners. The moment the fallback becomes possible may change,
-/// never whether it does.
+/// mainnet's 5 per second (at 10 a second a proof's time ends by slots), and rent varies between a tenth and double while pulls are
+/// open, and the cluster restarts. Every invariant must hold after every step,
+/// every pull must still be drawn (by proof, by the beacon, or by the fallback
+/// near a restart), and everything must drain back to its owners. When a pull may
+/// be drawn without a proof may change, never whether it can.
 #[test]
 #[ignore = "needs FUZZ_FIXTURES: scripts/vgacha/fuzz-prepare.sh"]
 fn the_pool_holds_whatever_the_chain_does() {
@@ -192,7 +193,7 @@ fn the_pool_holds_whatever_the_chain_does() {
     VARY_BY_SEED.with(|v| v.set(true));
     // Keeper refills and takes judged while the cushion, not a page's rent and the margin, set the floor.
     let mut cushion = 0u32;
-    // Slots per 10 seconds: 1, 2.5 (mainnet's pace), 4 and 10 slots a second.
+    // Slots per 10 seconds: 1, 2.5, 4 and 10 slots a second (mainnet keeps about 4.7).
     for (k, pace) in [10u64, 25, 40, 100].into_iter().enumerate() {
         let mut w = setup(&fix, SEED.wrapping_mul(k as u64 + 1) | 1);
         w.slots_per_10s = pace;
@@ -210,15 +211,16 @@ fn the_pool_holds_whatever_the_chain_does() {
                 w.svm.set_sysvar(&slot_hashes_at(slot));
                 w.note("SlotHashes length changed");
             }
+            if w.rng.below(steps) < 2 { w.restart_cluster(); }
             w.check(step);
         }
         let dust = w.drain();
         w.check(steps + 1);
         SLOT_HASHES_LEN.with(|l| l.set(512));
         let ok = |label: &str| w.went_through(label);
-        eprintln!("  {:.1} slots a second, rent moved {} times, SlotHashes' length {} times: {} pulls proved, {} drawn by the fallback, drained ({dust} base units of rounding)",
+        eprintln!("  {:.1} slots a second, rent moved {} times, SlotHashes' length {} times: {} pulls proved, {} drawn by the beacon and {} by the fallback, drained ({dust} base units of rounding)",
             pace as f64 / 10.0, w.noted("rent changed"), w.noted("SlotHashes length changed"),
-            ok("fulfill_pull") + ok("drain: fulfill_pull"), ok("fulfill_fallback") + ok("drain: fulfill_fallback"));
+            ok("fulfill_pull") + ok("drain: fulfill_pull"), ok("fulfill_beacon") + ok("drain: fulfill_beacon"), ok("fulfill_fallback") + ok("drain: fulfill_fallback"));
         // Count successes in the run or its final drain (the drain itself asserts
         // that every pull is drawn).
         for must in ["request_pull", "settle", "withdraw"] {
@@ -303,7 +305,7 @@ fn random_sequences_keep_every_invariant() {
     if fix.join("token_metadata.so").exists() {
         assert!(went("deposit_pnft") > 0, "no pNFT was ever deposited");
     }
-    for must in ["deposit", "set_value", "withdraw", "request_pull", "fulfill_pull", "settle", "refund_pull", "relist", "claim", "claim_many", "reload_parked",
+    for must in ["deposit", "set_value", "withdraw", "request_pull", "fulfill_pull", "fulfill_beacon", "fulfill_fallback", "settle", "refund_pull", "relist", "claim", "claim_many", "reload_parked",
                  "evict_blocked", "rest", "strand_parked", "record_release", "take_rent_surplus", "reclaim_rent", "claim_owed", "guardian_freeze", "lift_freeze",
                  "open_reprice_window", "end_reprice_window"] {
         assert!(went(must) > 0, "{must} never succeeded");

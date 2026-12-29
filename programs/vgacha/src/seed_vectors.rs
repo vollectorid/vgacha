@@ -1,13 +1,14 @@
 //! The SDK's seed vectors, checked against the program's own derivations: the
 //! seeded and fallback outputs of every seed in the SDK's `vrf.json`, and the
-//! seeded beta, fallback beta and VRF key alpha its parity tests hold. The SDK
+//! seeded beta, fallback beta and VRF key alpha its parity tests hold, and the
+//! draw seeds from drand's real rounds in `beacon_rounds.json`. The SDK
 //! computes them in TypeScript; these must be the bytes the program computes.
 //! The VRF key alpha names the program, and the SDK's was recorded with the
 //! development address (RECORDED_PROGRAM); a release's crate::ID is its deployed
 //! one. So the program's alpha is checked as the formula over its own address,
 //! and the recorded one as that formula over the address it was recorded with.
 
-use crate::helpers::{fallback_beta, seeded_beta, vrf_key_alpha};
+use crate::helpers::{beacon_beta, fallback_beta, seeded_beta, vrf_key_alpha};
 use anchor_lang::prelude::Pubkey;
 use serde_json::Value;
 use solana_sha256_hasher::hashv;
@@ -39,6 +40,17 @@ fn the_sdk_seeds_are_the_programs() {
         let alpha: [u8; 32] = bytes(&s["alpha"]);
         assert_eq!(hex::encode(seeded_beta(&beta, slot, &hash)), s["seeded"].as_str().unwrap(), "seed {i}: seeded");
         assert_eq!(hex::encode(fallback_beta(&alpha, slot, &hash)), s["fallback"].as_str().unwrap(), "seed {i}: fallback");
+    }
+}
+
+#[test]
+fn the_seeds_of_the_beacons_rounds_are_the_programs() {
+    let rounds = fixture("beacon_rounds.json");
+    let rounds = rounds.as_array().unwrap();
+    assert_eq!(rounds.len(), 64);
+    for r in rounds {
+        let round = r["round"].as_u64().unwrap();
+        assert_eq!(hex::encode(beacon_beta(&bytes(&r["alpha"]), round, &bytes(&r["signature"]))), r["seed"].as_str().unwrap(), "round {round}");
     }
 }
 

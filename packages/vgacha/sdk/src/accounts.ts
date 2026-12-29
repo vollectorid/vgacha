@@ -109,7 +109,7 @@ export type ScannedAccount = { address: Address; data: Uint8Array };
 /**
  * A reader of program accounts tried before getProgramAccounts by every scan
  * of the SDK (fetchProgramAccounts, fetchPositions, fetchOpenPulls, the
- * fallback draw's queue head), for an RPC with a paged or cheaper extension.
+ * late draw's queue head), for an RPC with a paged or cheaper extension.
  * `filters` include the kind's discriminator at offset 0. Return the
  * accounts and the slot of the read (the first page's, for a paged read), or
  * null to have the scan read the usual way.

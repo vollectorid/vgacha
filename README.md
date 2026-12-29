@@ -7,9 +7,10 @@
 
 VGacha is a pool of tokenized collectibles on Solana, run by
 [Vollector](https://vollector.id/vgacha). Anyone can list a collectible, which
-is paid from every pull, and anyone can pull. Every draw comes from a VRF proof
-the program verifies on chain (or, past its timeout, from a slot hash fixed when
-the pull was paid), and every change to the code waits 7 days in public.
+is paid from every pull, and anyone can pull. Every draw comes from a VRF
+proof the program verifies on chain (or, past its timeout, from the round of
+drand's public beacon fixed when the pull was paid), and every change to the
+code waits 7 days in public.
 
 The app is at [vollector.id/vgacha](https://vollector.id/vgacha), and the SDK
 is [`@vollectorid/vgacha-sdk`](packages/vgacha/sdk/README.md) on npm.
@@ -29,7 +30,7 @@ is [`@vollectorid/vgacha-sdk`](packages/vgacha/sdk/README.md) on npm.
 | Config | [`3Q4jBAto9Tc7nqpAUqqwDHUQuxFVrUyM3AayQcSq6czc`](https://explorer.solana.com/address/3Q4jBAto9Tc7nqpAUqqwDHUQuxFVrUyM3AayQcSq6czc): the pool's settings and state (PDA `["config"]`) |
 | Vault | [`5jZVc3ZNvRznr4NT3o9MUMYpVkpb22Rpm9deFB8kR49e`](https://explorer.solana.com/address/5jZVc3ZNvRznr4NT3o9MUMYpVkpb22Rpm9deFB8kR49e): the pool's USDC (PDA `["vault"]`) |
 | Rent fund | [`DpBzpgThwfsyzq8jqv5aibzDDmv2MJNJfdkgXk4jCu5R`](https://explorer.solana.com/address/DpBzpgThwfsyzq8jqv5aibzDDmv2MJNJfdkgXk4jCu5R): the SOL the pool pays its accounts' rent from (PDA `["rent_fund"]`) |
-| VRF public key | `02d0dd32f7d4532a97d4270e83a7c0de02b6345e6ddb4ebef9c30bb5ba0ff313` (hex): the key draws were proven with at v1.0.0; the Config account holds the current one (`vrf_public_key`, changed only by `set_vrf_key`) |
+| VRF public key | `02d0dd32f7d4532a97d4270e83a7c0de02b6345e6ddb4ebef9c30bb5ba0ff313` (hex): the key draws were proven with at v1.1.0; the Config account holds the current one (`vrf_public_key`, changed only by `set_vrf_key`) |
 <!-- deployments:end -->
 
 ## How it works
@@ -61,7 +62,7 @@ The program's README explains how prices, payouts and resting work under
 | Action | Who can sign | Where funds and collectibles go |
 |---|---|---|
 | Pull, claim, withdraw, relist | your wallet only | your wallet |
-| Draw a pull past its timeout, settle, refund, complete a withdrawal, return rent above the minimum (`reclaim_rent`) | anyone | always to their owners (rent to the pool's rent fund), never to the signer, who gets only the small SOL tip a pull sets aside for its fallback draw |
+| Draw a pull past its timeout, settle, refund, complete a withdrawal, return rent above the minimum (`reclaim_rent`) | anyone | always to their owners (rent to the pool's rent fund), never to the signer, who gets only the small SOL tip a pull sets aside for whoever draws it without a proof |
 
 The pool's bot normally does the second row within seconds. When it does not,
 anyone can, with the SDK or the [rescue script](#if-the-app-is-down).
@@ -102,13 +103,13 @@ read [packages/vgacha/sdk/AGENTS.md](packages/vgacha/sdk/AGENTS.md).
   solana-verify get-program-hash -um VGacha7NWJ7bmy5RN4F2UhW1sbUugBKjyftr6RbmaRc
   ```
 
-  `<commit>` is the commit of the release's tag (`git rev-parse v1.0.0^{commit}`
+  `<commit>` is the commit of the release's tag (`git rev-parse v1.1.0^{commit}`
   for the latest), and [CHANGELOG.md](CHANGELOG.md) lists each release's commit
   and hash. Alternatively, from a checkout of the tag, `npm run verify` builds
   it and prints its hash, and `npm run verify -- verify VGacha7NWJ7bmy5RN4F2UhW1sbUugBKjyftr6RbmaRc`
   compares it with the deployed program's.
 - **Each draw** comes from an RFC 9381 VRF proof verified on chain (or, past
-  its timeout, from the slot hash fixed when the pull was paid), and can be
+  its timeout, from drand's round fixed when the pull was paid), and can be
   replayed from its proof with the SDK's `verifyPull` or any RFC 9381
   implementation. Its record (the input, the proof and the slot hash mixed into
   the seed) is in the program's events in the payment and draw transactions,

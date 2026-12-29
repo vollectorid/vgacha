@@ -1,7 +1,10 @@
 // Write test/fixtures/*.json for the SDK's tests from sources independent of
 // the SDK: the RFC 9381 vectors (as the program's Rust tests hold them),
 // proofs by the program's Rust prover (examples/vrf_prove), and real mainnet
-// collectible accounts (as the program's tests use them).
+// collectible accounts (as the program's tests use them), and drand's own
+// rounds (read once from its public API, with the draw seed each gives an
+// input, computed with Node's crypto; kept as committed and checked against
+// the program's own derivation, src/seed_vectors.rs).
 //
 // The pricing and draw-plan references (pricing.json, draws.json) were
 // computed by the JavaScript client the SDK replaced, an independent
@@ -55,6 +58,6 @@ for (let i = 0; i < 8; i++) {
 
 fs.mkdirSync(out, { recursive: true });
 fs.writeFileSync(path.join(out, "vrf.json"), JSON.stringify({ rfc, seeds }, null, 1));
-// Real mainnet collectibles (Core assets and collections, pNFT metadata), as the program's tests use them.
-for (const f of ["core_vectors.json", "tm_metadata.json"]) fs.copyFileSync(path.join(repo, "programs/vgacha/tests/fixtures", f), path.join(out, f));
-console.log(`fixtures written: ${rfc.length} RFC vectors, ${seeds.length} seeds proven by the Rust prover, mainnet collectibles (pricing.json and draws.json kept as committed)`);
+// Real mainnet collectibles (Core assets and collections, pNFT metadata) and the beacon's real rounds, as the program's tests use them.
+for (const f of ["core_vectors.json", "tm_metadata.json", "beacon_rounds.json"]) fs.copyFileSync(path.join(repo, "programs/vgacha/tests/fixtures", f), path.join(out, f));
+console.log(`fixtures written: ${rfc.length} RFC vectors, ${seeds.length} seeds proven by the Rust prover, mainnet collectibles, the beacon's rounds (pricing.json and draws.json kept as committed)`);

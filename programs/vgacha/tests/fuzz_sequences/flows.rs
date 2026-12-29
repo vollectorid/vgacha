@@ -28,8 +28,8 @@ impl World {
         self.send("add_page", vec![i], &[&payer, &fresh]).then_some(fresh.pubkey())
     }
 
-    /// Draws every pending pull: by proof while one is accepted, otherwise by the
-    /// fallback once due.
+    /// Draws every pending pull: by proof while one is accepted, otherwise by its
+    /// beacon round, or the fallback where the beacon does not draw it.
     pub fn draw_all_pending(&mut self) {
         let attacker = self.attacker.insecure_clone();
         loop {
@@ -39,12 +39,14 @@ impl World {
             let req = self.request(id).unwrap();
             let i = self.fulfill_ix(&attacker.pubkey(), id, self.proof_of(id), true);
             if self.send("drain: fulfill_pull", vec![i], &[&attacker]) { continue; }
-            // Proof refused (slot hash gone, or too late): wait for the fallback and use it.
-            let clock = self.svm.get_sysvar::<Clock>();
-            let by_slot = ((req.fallback_slot + 2).saturating_sub(clock.slot) * 10).div_ceil(self.slots_per_10s) as i64;
-            self.warp(by_slot.max(1));
-            let i = self.fulfill_fallback_ix(&attacker.pubkey(), id);
-            assert!(self.send("drain: fulfill_fallback", vec![i], &[&attacker]), "a pending pull could be drawn neither by its proof nor by the fallback");
+            // Proof refused (slot hash gone, or too late): wait for the beacon or the fallback.
+            while !(self.drawable(&req).beacon || self.drawable(&req).fallback) { self.warp(1); }
+            let (label, i) = if self.drawable(&req).beacon {
+                ("drain: fulfill_beacon", self.fulfill_beacon_ix(&attacker.pubkey(), id, self.beacon_signature_of(&req)))
+            } else {
+                ("drain: fulfill_fallback", self.fulfill_fallback_ix(&attacker.pubkey(), id))
+            };
+            assert!(self.send(label, vec![i], &[&attacker]), "{label}: a pending pull could not be drawn: {}", self.last_err);
         }
     }
 
@@ -134,7 +136,7 @@ impl World {
             // A slot later, so the pull's slot hash is in SlotHashes.
             self.warp(1);
             self.fulfill_pull();
-            self.fulfill_fallback();
+            self.draw_late();
         }
         self.settle_draws_on_their_way_out();
         drawn(self)

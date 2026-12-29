@@ -4,7 +4,7 @@ use super::*;
 
 /// What depositors earn and what players pay, measured on the program: a pool
 /// in use (collectibles valued once, on entry; pulls of 1 to 4 drawn by proof or
-/// fallback; settlements, relists, claims, refunds), every draw recorded.
+/// beacon; settlements, relists, claims, refunds), every draw recorded.
 ///
 /// The pool's promise: a pull costs the pool's price plus the premium and the fee
 /// (8% and 2% here), and is worth the pool's price on average, because a
@@ -65,7 +65,7 @@ fn measure_returns(fix: &Path, seeds: std::ops::RangeInclusive<u64>, moving: boo
                 16 => w.relist(),
                 17 => if w.rng.chance(50) { w.claim() } else { w.refund_pull() },
                 18 => w.reload_parked(),
-                _ => { w.warp(30); w.fulfill_fallback(); }
+                _ => { w.warp(30); w.draw_late(); }
             }
             if step % 2_000 == 0 { w.check(step); }
         }
