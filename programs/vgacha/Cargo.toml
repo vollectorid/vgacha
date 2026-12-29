@@ -70,7 +70,7 @@ base64 = "0.22"
 # that feature's crates carry known advisories (ed25519-dalek 1, rand 0.7).
 litesvm = "0.18"
 # The Solana types the fuzzer builds with, on LiteSVM 0.18's own versions.
-solana-account = "4.3"
+solana-account = "5.0"
 solana-clock = "3.2"
 solana-hash = "4.6"
 solana-instruction = "3.5"
