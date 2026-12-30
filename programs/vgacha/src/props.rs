@@ -175,11 +175,10 @@ fn the_draw_tree_reads_back_and_finds_at_every_size() {
 }
 
 /// On SlotHashes as the chain keeps it (up to 512 entries, newest first, some
-/// slots skipped), the exact lookup and the fallback seed agree with reading the
-/// entries one by one, for slots present, skipped and outside the range, and
-/// windows starting anywhere before the newest entry.
+/// slots skipped), the lookup agrees with reading the entries one by one, for
+/// slots present, skipped and outside the range.
 #[test]
-fn slot_hash_lookups_and_fallback_seeds_match_a_linear_scan() {
+fn slot_hash_lookups_match_a_linear_scan() {
     let mut r = Rng(0x8ebc_6af0_9c88_c6e3);
     for case in 0..(rounds() / 100).max(4_000) {
         let len = match case % 5 { 0 => 512, 1 => 0, 2 => 1, _ => r.below(513) };
@@ -191,21 +190,13 @@ fn slot_hash_lookups_and_fallback_seeds_match_a_linear_scan() {
             let slot = r.range(oldest - 3, newest + 3);
             let want = slots.contains(&slot).then(|| slot_hash(slot));
             assert_eq!(slot_hash_in(&data, slot), want, "slot {slot} in {len} entries");
-            // A window's first slot: near this one, or up to 3,000 slots before now.
-            let now = newest + 1 + r.next() % 10;
-            let first = if r.below(2) == 0 { slot.min(now - 1) } else { now - 1 - r.next() % 3_000 };
-            let start = fallback_window_start(first, now, (len as u64).max(1));
-            // Newest first, so the last entry at or after the start is the earliest.
-            let want = slots.iter().rev().find(|&&s| s >= start).map(|&s| (s, slot_hash(s)));
-            assert_eq!(fallback_seed_in(&data, first, now).ok(), want, "first {first}, now {now} in {len} entries");
         }
     }
     // Bytes too short for the count they claim are refused, never read past.
     let mut short = slot_hashes(&[10, 9, 8]);
     short.truncate(8 + 2 * SLOT_HASH_ENTRY);
     assert_eq!(slot_hash_in(&short, 9), None);
-    assert!(fallback_seed_in(&short, 8, 11).is_err());
-    assert!(fallback_seed_in(&[1, 2, 3], 8, 11).is_err());
+    assert_eq!(slot_hash_in(&[1, 2, 3], 9), None);
 }
 
 /// The guardian's freeze: never renewed while it holds; a freeze made at `t`

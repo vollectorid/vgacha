@@ -367,7 +367,7 @@ fn the_guardians_freeze_stops_everything_and_ends_by_itself() {
     eprintln!("  each kind reached the program while frozen and was refused: {reached:?}");
     eprintln!("  instructions refused with Frozen ({}): {}", names.len(), names.iter().cloned().collect::<Vec<_>>().join(", "));
     // Every non-governance instruction must have been refused by the program with Frozen.
-    let every = ["AddPage", "Claim", "ClaimMany", "ClaimOwed", "Deposit", "DepositPnft", "EvictBlocked", "FinishWithdraw", "FulfillBeacon", "FulfillFallback", "FulfillPull",
+    let every = ["AddPage", "Claim", "ClaimMany", "ClaimOwed", "Deposit", "DepositPnft", "EvictBlocked", "FinishWithdraw", "FulfillBeacon", "FulfillPull",
         "ReclaimRent", "RefillKeeper", "RefundPull", "Relist", "ReloadParked", "RequestPull", "SetValue", "Settle", "StrandLeaving", "StrandParked", "SweepFees",
         "TakeRentSurplus", "Withdraw", "OpenRepriceWindow", "EndRepriceWindow"];
     let missing: Vec<_> = every.iter().filter(|n| !names.contains(**n)).collect();

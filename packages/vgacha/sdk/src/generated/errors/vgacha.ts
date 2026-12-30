@@ -107,8 +107,8 @@ export const VGACHA_ERROR__BAD_BATCH = 0x179b; // 6043
 export const VGACHA_ERROR__BELOW_ENTRY_MINIMUM = 0x179c; // 6044
 /** ExitsFirst: Withdrawals are going through first, and pulls resume in a moment */
 export const VGACHA_ERROR__EXITS_FIRST = 0x179d; // 6045
-/** FallbackNotReady: Too soon. This pull waits for its proof until its timeout, then for its beacon round, and the fallback opens an hour after the timeout */
-export const VGACHA_ERROR__FALLBACK_NOT_READY = 0x179e; // 6046
+/** BeaconNotDue: Too soon. This pull waits for its proof until its timeout, and then its beacon round draws it */
+export const VGACHA_ERROR__BEACON_NOT_DUE = 0x179e; // 6046
 /** BadRelease: A release needs its version, commit and notes (280 bytes at most), and a buffer of the upgrade authority whose code hashes to the hash given */
 export const VGACHA_ERROR__BAD_RELEASE = 0x179f; // 6047
 /** SeedNotReady: This pull's own slot hash is not in SlotHashes yet, or has left it, and the pull is drawn without a proof */
@@ -177,8 +177,8 @@ export const VGACHA_ERROR__NOT_CORE_PROGRAM = 0x17be; // 6078
 export const VGACHA_ERROR__TOTALS_MISMATCH = 0x17bf; // 6079
 /** BadBeacon: Not the beacon's signature of the round that draws this pull */
 export const VGACHA_ERROR__BAD_BEACON = 0x17c0; // 6080
-/** BeaconUnsettled: The cluster restarted too close to this pull for the beacon, so the fallback draws it */
-export const VGACHA_ERROR__BEACON_UNSETTLED = 0x17c1; // 6081
+/** RestartedRecently: Solana restarted not long ago. Pulls open again within about two days, once its clock has had time to catch up */
+export const VGACHA_ERROR__RESTARTED_RECENTLY = 0x17c1; // 6081
 
 export type VGachaProgramErrorCode =
   | typeof VGACHA_ERROR__ALREADY_SETTLED
@@ -191,14 +191,13 @@ export type VGachaProgramErrorCode =
   | typeof VGACHA_ERROR__BAD_REQUEST_STATE
   | typeof VGACHA_ERROR__BAD_SYSVAR
   | typeof VGACHA_ERROR__BAD_VRF_KEY
-  | typeof VGACHA_ERROR__BEACON_UNSETTLED
+  | typeof VGACHA_ERROR__BEACON_NOT_DUE
   | typeof VGACHA_ERROR__BELOW_ASK
   | typeof VGACHA_ERROR__BELOW_ENTRY_MINIMUM
   | typeof VGACHA_ERROR__COLLECTIBLE_NOT_BLOCKED
   | typeof VGACHA_ERROR__CORE_MALFORMED
   | typeof VGACHA_ERROR__DRAW_PENDING
   | typeof VGACHA_ERROR__EXITS_FIRST
-  | typeof VGACHA_ERROR__FALLBACK_NOT_READY
   | typeof VGACHA_ERROR__FREED_SLOT_FIRST
   | typeof VGACHA_ERROR__FREEZE_TOO_SOON
   | typeof VGACHA_ERROR__FROZEN
@@ -246,6 +245,7 @@ export type VGachaProgramErrorCode =
   | typeof VGACHA_ERROR__RENT_SURPLUS_FIRST
   | typeof VGACHA_ERROR__REPRICES_FIRST
   | typeof VGACHA_ERROR__REPRICE_WINDOW_TOO_SOON
+  | typeof VGACHA_ERROR__RESTARTED_RECENTLY
   | typeof VGACHA_ERROR__SEED_NOT_READY
   | typeof VGACHA_ERROR__STALE_NONCE
   | typeof VGACHA_ERROR__STALE_SETTINGS
@@ -275,14 +275,13 @@ const vgachaErrorMessages: Record<VGachaProgramErrorCode, string> = {
   [VGACHA_ERROR__BAD_REQUEST_STATE]: `Request is not in the right state`,
   [VGACHA_ERROR__BAD_SYSVAR]: `Wrong sysvar account`,
   [VGACHA_ERROR__BAD_VRF_KEY]: `Not a usable VRF public key`,
-  [VGACHA_ERROR__BEACON_UNSETTLED]: `The cluster restarted too close to this pull for the beacon, so the fallback draws it`,
+  [VGACHA_ERROR__BEACON_NOT_DUE]: `Too soon. This pull waits for its proof until its timeout, and then its beacon round draws it`,
   [VGACHA_ERROR__BELOW_ASK]: `This value is under the least the collectible's depositor accepts, so the collectible stays out for its depositor to take back`,
   [VGACHA_ERROR__BELOW_ENTRY_MINIMUM]: `A collectible from a wallet must be valued at the pool's entry minimum or more`,
   [VGACHA_ERROR__COLLECTIBLE_NOT_BLOCKED]: `This collectible is still the pool's and free to move. Only one its issuer froze, moved or burned can be evicted`,
   [VGACHA_ERROR__CORE_MALFORMED]: `Core account data could not be read`,
   [VGACHA_ERROR__DRAW_PENDING]: `A paid pull is waiting for its proof`,
   [VGACHA_ERROR__EXITS_FIRST]: `Withdrawals are going through first, and pulls resume in a moment`,
-  [VGACHA_ERROR__FALLBACK_NOT_READY]: `Too soon. This pull waits for its proof until its timeout, then for its beacon round, and the fallback opens an hour after the timeout`,
   [VGACHA_ERROR__FREED_SLOT_FIRST]: `A never-used slot is taken only once no freed slot is left. Use a page with a freed one`,
   [VGACHA_ERROR__FREEZE_TOO_SOON]: `The guardian may freeze the pool again only once it has been open 3 days since the last freeze ended`,
   [VGACHA_ERROR__FROZEN]: `The pool is frozen by its guardian, and nothing moves until the freeze ends (at most 10 days)`,
@@ -330,6 +329,7 @@ const vgachaErrorMessages: Record<VGachaProgramErrorCode, string> = {
   [VGACHA_ERROR__RENT_SURPLUS_FIRST]: `The rent fund's surplus goes to the keeper first. Call take_rent_surplus, then refill_keeper`,
   [VGACHA_ERROR__REPRICES_FIRST]: `Prices in the draw are being updated first, and pulls resume in a few minutes`,
   [VGACHA_ERROR__REPRICE_WINDOW_TOO_SOON]: `A reprice window is open, or the last one ended less than an hour ago`,
+  [VGACHA_ERROR__RESTARTED_RECENTLY]: `Solana restarted not long ago. Pulls open again within about two days, once its clock has had time to catch up`,
   [VGACHA_ERROR__SEED_NOT_READY]: `This pull's own slot hash is not in SlotHashes yet, or has left it, and the pull is drawn without a proof`,
   [VGACHA_ERROR__STALE_NONCE]: `This pull's number is not the wallet's next. It was already paid (a resend), or another pull of this wallet went first`,
   [VGACHA_ERROR__STALE_SETTINGS]: `The settings changed since this was built (a pause, or another change). Build it again on the settings as they are`,
@@ -425,7 +425,7 @@ const vgachaErrorNames: Record<VGachaProgramErrorCode, string> = {
   6043: "BadBatch",
   6044: "BelowEntryMinimum",
   6045: "ExitsFirst",
-  6046: "FallbackNotReady",
+  6046: "BeaconNotDue",
   6047: "BadRelease",
   6048: "SeedNotReady",
   6049: "ProofTooLate",
@@ -460,7 +460,7 @@ const vgachaErrorNames: Record<VGachaProgramErrorCode, string> = {
   6078: "NotCoreProgram",
   6079: "TotalsMismatch",
   6080: "BadBeacon",
-  6081: "BeaconUnsettled",
+  6081: "RestartedRecently",
 };
 
 /** The program's name for an error code (for example "StaleNonce"), as its logs give it. */

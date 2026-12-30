@@ -28,13 +28,51 @@ Until then, its GitHub Release and the chain hold them.
 
 Nothing yet.
 
-## v1.1.0 (2026-12-29)
+## v1.1.1 (2026-12-30)
 
-- Tag: [v1.1.0](https://github.com/vollectorid/vgacha/releases/tag/v1.1.0)
-- Commit: the commit tag v1.1.0 points to (`git rev-parse v1.1.0^{commit}`), written here at the next release
+- Tag: [v1.1.1](https://github.com/vollectorid/vgacha/releases/tag/v1.1.1)
+- Commit: the commit tag v1.1.1 points to (`git rev-parse v1.1.1^{commit}`), written here at the next release
 - Verifiable build hash: in this version's GitHub Release (`vgacha.so.sha256`) and on chain, written here at the next release
 - Squads proposal: a proposal of the [code multisig](https://app.squads.so/squads/997cZhhaTzJoR4FPRVpk6j11xmjmD71pzFs5sHUJXdDK/home), with the upgrade, after its 7-day time lock
 - record_release: the release record on chain, written here at the next release
+- Audit: not yet externally audited (see the README's [Security and audits](README.md#security-and-audits))
+
+### Notes
+
+- **Pulls the bot does not prove in time are drawn by drand's public beacon**
+  (`fulfill_beacon`, `PullDrawnBeacon`). Paying fixes the round, the first
+  one due once the pool's timeout is over, and the program checks the round's
+  signature under the network's public key. A round has one signature, which
+  nobody knows before it is out, so the pull has one possible draw, whoever
+  sends it and whenever.
+- **Nothing else draws them.** `fulfill_fallback` is gone. It drew from a slot
+  hash that changed with every window of 512 slots, so whoever waited while
+  nobody drew a pull could pick among windows. No pull was ever drawn that way
+  on mainnet. While drand is down such a pull waits, and is drawn the same
+  once its round is published.
+- **It takes the place of v1.1.0**, which never ran on chain. That version kept
+  the slot hash for an hour after the timeout, in case drand was down. The
+  program cannot tell that it is, so past that hour a pull nobody had drawn
+  still had more than one possible draw.
+- **No pull is paid near a cluster restart** (`RestartedRecently`), for 432,000
+  slots, a day or two: after a halt the chain's clock runs behind the world's,
+  and a pull's round could be out before it is paid. Pulls already waiting are
+  drawn as always.
+- **Proofs end the second the beacon begins**, so a missed proof costs no other
+  pull its own. The proof timeout goes up to 90 seconds (it was 180), inside
+  the time the chain keeps the slot hash a proof needs.
+- **No account changes size**, nor does what a pull costs or how its
+  collectibles are picked. Pulls open across the upgrade are drawn by the new
+  rules.
+- **The SDK** for this release is `@vollectorid/vgacha-sdk` 2.0.0.
+
+## v1.1.0 (2026-12-29)
+
+- Tag: [v1.1.0](https://github.com/vollectorid/vgacha/releases/tag/v1.1.0)
+- Commit: [`59d1ed8825167913faae9d85dcb5590869fb0304`](https://github.com/vollectorid/vgacha/commit/59d1ed8825167913faae9d85dcb5590869fb0304)
+- Verifiable build hash: `35c59b8b3db490b607480dbff04acd830a74ed977e1d47995ea1ce284bd2b267`
+- Squads proposal: cancelled before it ran, for v1.1.1
+- record_release: none: this version never ran on chain
 - Audit: not yet externally audited (see the README's [Security and audits](README.md#security-and-audits))
 
 ### Notes

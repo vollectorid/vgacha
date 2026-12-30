@@ -16,7 +16,6 @@ type Pt = InstanceType<typeof Point>;
 const enc = (s: string) => new TextEncoder().encode(s);
 const SEED_DOMAIN = enc("vgacha-seed-v1");
 const BEACON_DOMAIN = enc("vgacha-beacon-v1");
-const FALLBACK_DOMAIN = enc("vgacha-fallback-v1");
 
 function concat(...parts: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
@@ -121,9 +120,4 @@ export function seededBeta(beta: Uint8Array, slot: bigint, slotHash: Uint8Array)
 /** Draw seed of a pull the beacon draws (the program's beacon_beta), which is the VRF input mixed with its round's signature. */
 export function beaconBeta(alpha: Uint8Array, round: bigint, signature: Uint8Array): Uint8Array {
   return drawSeed(BEACON_DOMAIN, alpha, round, signature);
-}
-
-/** Draw seed of a pull the fallback draws (the program's fallback_beta), which is the VRF input mixed with a slot hash. */
-export function fallbackBeta(alpha: Uint8Array, slot: bigint, slotHash: Uint8Array): Uint8Array {
-  return drawSeed(FALLBACK_DOMAIN, alpha, slot, slotHash);
 }

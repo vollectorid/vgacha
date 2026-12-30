@@ -4,7 +4,7 @@
 // endpoint gives a valid one, and a draw by it is verified from its events.
 import { describe, expect, it, vi } from "vitest";
 import {
-  BEACON, beaconBeta, beaconDraws, beaconRoundOf, beaconRoundTime, canBeProven, fallbackOpensAt, fetchBeaconSignature, isVGachaError, verifyBeacon, verifyPull, type PullResult,
+  BEACON, beaconBeta, beaconRoundOf, beaconRoundTime, canBeProven, fetchBeaconSignature, isVGachaError, verifyBeacon, verifyPull, type PullResult,
 } from "../src/index.js";
 import { fixture, hex, unhex } from "./helpers.js";
 
@@ -40,7 +40,7 @@ describe("a round's signature", () => {
 
 describe("the round and the deadlines of a pull", () => {
   const config = { fulfillTimeoutSecs: 90n, frozenUntil: 0n };
-  const paid = { requestedAt: 1_798_546_392n, requestedSlot: 1_000_000n, fallbackSlot: 1_000_300n };
+  const paid = { requestedAt: 1_798_546_392n, requestedSlot: 1_000_000n, proofUntilSlot: 1_000_300n };
 
   it("is the first round due once its timeout is over, as the program reckons it", () => {
     // The program's own case (a_late_pulls_round_and_deadlines).
@@ -56,22 +56,9 @@ describe("the round and the deadlines of a pull", () => {
   it("ends its time to be proven by the clock or by slots, whichever is first", () => {
     const at = (slot: bigint, unixTimestamp: bigint) => canBeProven(paid, config, { slot, unixTimestamp });
     const due = beaconRoundTime(beaconRoundOf(paid, config));
-    expect(at(paid.fallbackSlot - 1n, due - 1n)).toBe(true);
-    expect(at(paid.fallbackSlot, paid.requestedAt)).toBe(false);
+    expect(at(paid.proofUntilSlot - 1n, due - 1n)).toBe(true);
+    expect(at(paid.proofUntilSlot, paid.requestedAt)).toBe(false);
     expect(at(paid.requestedSlot, due)).toBe(false);
-  });
-
-  it("leaves the pulls around a cluster restart to the fallback, with no hour to wait", () => {
-    for (const [restart, draws] of [[0n, true], [568_000n, true], [568_001n, false], [1_000_000n, false], [1_000_001n, false]] as const) {
-      expect(beaconDraws(paid, restart), `restart at ${restart}`).toBe(draws);
-      expect(fallbackOpensAt(paid, config, restart)).toBe(draws ? paid.requestedAt + 3_690n : paid.requestedAt);
-    }
-  });
-
-  it("keeps the beacon's hour after a freeze that outlasted the timeout", () => {
-    const thawed = paid.requestedAt + 864_000n;
-    expect(fallbackOpensAt(paid, { ...config, frozenUntil: thawed }, 0n)).toBe(thawed + 3_600n);
-    expect(fallbackOpensAt(paid, { ...config, frozenUntil: paid.requestedAt + 90n }, 0n)).toBe(paid.requestedAt + 3_690n);
   });
 });
 
@@ -120,7 +107,7 @@ describe("verifying a pull drawn by the beacon", () => {
   // Paid so that the fixture's round draws it under a 90-second timeout.
   const requestedAt = beaconRoundTime(BigInt(first.round)) - 90n;
   const beacon = { round: BigInt(first.round), signature: unhex(first.signature), requestedAt, fulfillTimeoutSecs: 90n };
-  const pull = { id: 7n, alpha: unhex(first.alpha), proof: null, seedSlot: null, fallback: null, beacon } as unknown as PullResult;
+  const pull = { id: 7n, alpha: unhex(first.alpha), proof: null, seedSlot: null, beacon } as unknown as PullResult;
   const key = new Uint8Array(32);
 
   it("proves it from its events alone, whenever it is checked", () => {
@@ -139,7 +126,7 @@ describe("verifying a pull drawn by the beacon", () => {
   });
 
   it("compares when it was paid with the open account's", () => {
-    const request = { id: 7n, player: pull.player, requestedCount: 1, requestedSlot: 1n, requestedAt, fallbackSlot: 513n, alpha: pull.alpha };
+    const request = { id: 7n, player: pull.player, requestedCount: 1, requestedSlot: 1n, requestedAt, proofUntilSlot: 513n, alpha: pull.alpha };
     expect(verifyPull(pull, key, { request }).valid).toBe(true);
     expect(verifyPull(pull, key, { request: { ...request, requestedAt: requestedAt - 1n } }).checks.beaconRound).toBe("failed");
   });

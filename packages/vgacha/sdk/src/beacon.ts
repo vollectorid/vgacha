@@ -8,7 +8,6 @@
  * beacon-signature.ts, apart so that what only needs the round does not load
  * the curve.
  */
-import { BEACON_GRACE_SECS, RESTART_SETTLE_SLOTS } from "./constants.js";
 import type { PullRequest } from "./generated/accounts/index.js";
 
 /** The network the program verifies, as its `/info` describes it. */
@@ -33,31 +32,7 @@ export function beaconRoundOf(request: Pick<PullRequest, "requestedAt">, config:
   return since > 0n ? (since + BEACON.period - 1n) / BEACON.period + 1n : 1n;
 }
 
-/**
- * Whether the beacon draws a pull, given the slot the cluster last restarted at
- * (the LastRestartSlot sysvar, 0 for never). One paid within
- * RESTART_SETTLE_SLOTS after a restart, or before it, is drawn by the fallback,
- * since the chain's clock lags after a halt and the pull's round could be out
- * before the pull is paid.
- */
-export const beaconDraws = (request: Pick<PullRequest, "requestedSlot">, lastRestartSlot: bigint): boolean =>
-  lastRestartSlot === 0n || request.requestedSlot >= lastRestartSlot + RESTART_SETTLE_SLOTS;
-
-/** Whether a pull may still be drawn by its proof at the chain's clock (the program's can_be_proven): until its beacon round is due, and before its fallback slot. Past it, the beacon draws it. */
+/** Whether a pull may still be drawn by its proof at the chain's clock (the program's can_be_proven): until its beacon round is due, and before its `proofUntilSlot`. Past it, only the beacon draws it. */
 export const canBeProven = (
-  request: Pick<PullRequest, "requestedAt" | "fallbackSlot">, config: { fulfillTimeoutSecs: bigint }, clock: { slot: bigint; unixTimestamp: bigint },
-): boolean => clock.slot < request.fallbackSlot && clock.unixTimestamp < beaconRoundTime(beaconRoundOf(request, config));
-
-/**
- * When the fallback may draw a pull past its fallback slot (Unix seconds):
- * BEACON_GRACE_SECS after its timeout, or after the end of a freeze that
- * outlasted it, and at once where the beacon does not draw it.
- */
-export function fallbackOpensAt(
-  request: Pick<PullRequest, "requestedAt" | "requestedSlot">, config: { fulfillTimeoutSecs: bigint; frozenUntil: bigint }, lastRestartSlot: bigint,
-): bigint {
-  if (!beaconDraws(request, lastRestartSlot)) return request.requestedAt;
-  let opens = request.requestedAt + config.fulfillTimeoutSecs;
-  if (opens < config.frozenUntil) opens = config.frozenUntil;
-  return opens + BEACON_GRACE_SECS;
-}
+  request: Pick<PullRequest, "requestedAt" | "proofUntilSlot">, config: { fulfillTimeoutSecs: bigint }, clock: { slot: bigint; unixTimestamp: bigint },
+): boolean => clock.slot < request.proofUntilSlot && clock.unixTimestamp < beaconRoundTime(beaconRoundOf(request, config));

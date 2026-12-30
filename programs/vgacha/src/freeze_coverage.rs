@@ -72,7 +72,7 @@ fn what_the_pause_leaves_open_is_frozen() {
     // them by name also proves the parser finds them.
     let all = instructions();
     for must in ["withdraw", "finish_withdraw", "claim", "claim_many", "claim_owed", "settle", "fulfill_pull",
-                 "fulfill_beacon", "fulfill_fallback", "refund_pull", "relist", "set_value", "sweep_fees", "strand_leaving", "evict_blocked", "rest",
+                 "fulfill_beacon", "refund_pull", "relist", "set_value", "sweep_fees", "strand_leaving", "evict_blocked", "rest",
                  "open_reprice_window", "end_reprice_window", "reclaim_rent"] {
         let (_, first) = all.iter().find(|(n, _)| n == must).unwrap_or_else(|| panic!("{must} not found"));
         assert_eq!(first, CHECK, "{must} is not refused while frozen");

@@ -475,6 +475,12 @@ impl World {
         self.svm.set_sysvar(&LastRestartSlot { last_restart_slot });
         self.note("cluster restarted");
     }
+    /// The slots after a restart in which no pull may be paid go by.
+    pub fn settle_restart(&mut self) {
+        let left = self.svm.get_sysvar::<LastRestartSlot>().last_restart_slot + vgacha::RESTART_SETTLE_SLOTS - self.svm.get_sysvar::<Clock>().slot;
+        self.warp((left * 10 / self.slots_per_10s + 1) as i64);
+        assert!(!self.restarted_recently());
+    }
 
     pub fn random_position(&mut self, keep: impl Fn(&Position) -> bool) -> Option<(Pubkey, Position)> {
         let all: Vec<(Pubkey, Position)> = self.positions().into_iter().filter(|(_, p)| keep(p)).collect();
@@ -702,7 +708,7 @@ pub fn setup(fix: &Path, seed: u64) -> World {
         slots_per_10s: 20, rent0: 0, rent_drifts: false, rent_low: 0, keeper, keeper_decoy: decoy, probe: false, frozen_refused: BTreeSet::new(), yields: None };
     w.rent0 = w.svm.get_sysvar::<Rent>().lamports_per_byte;
     w.rent_low = w.rent0;
-    // One random run in four begins just after a cluster restart, so its pulls skip the beacon.
+    // One random run in four begins just after a cluster restart, with no pull paid for a day or more.
     if VARY_BY_SEED.with(Cell::get) && Rng::new(seed ^ RESTART_SALT).below(4) == 0 {
         w.restart_cluster();
     }

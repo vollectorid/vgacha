@@ -123,7 +123,7 @@ async function finish(wallet) {
     if (!waiting.length) break;
     const built = await getLateDrawInstructions({ rpc, submitter: signer, programAddress });
     if (!built) { console.log(`  pull ${waiting[0].data.id} is not due yet (or its turn has not come): run finish again in a minute`); break; }
-    await send(`draw pull ${built.requestId} past its timeout, by the ${built.randomness.how}`, built.instructions);
+    await send(`draw pull ${built.requestId} past its timeout, by the beacon`, built.instructions);
     if (dryRun) break;
   }
   // 2. Drawn pulls: settle each collectible to the player, then refund.

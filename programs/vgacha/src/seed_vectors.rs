@@ -1,6 +1,6 @@
 //! The SDK's seed vectors, checked against the program's own derivations: the
-//! seeded and fallback outputs of every seed in the SDK's `vrf.json`, and the
-//! seeded beta, fallback beta and VRF key alpha its parity tests hold, and the
+//! seeded output of every seed in the SDK's `vrf.json`, the seeded beta and the
+//! VRF key alpha its parity tests hold, and the
 //! draw seeds from drand's real rounds in `beacon_rounds.json`. The SDK
 //! computes them in TypeScript; these must be the bytes the program computes.
 //! The VRF key alpha names the program, and the SDK's was recorded with the
@@ -8,7 +8,7 @@
 //! one. So the program's alpha is checked as the formula over its own address,
 //! and the recorded one as that formula over the address it was recorded with.
 
-use crate::helpers::{beacon_beta, fallback_beta, seeded_beta, vrf_key_alpha};
+use crate::helpers::{beacon_beta, seeded_beta, vrf_key_alpha};
 use anchor_lang::prelude::Pubkey;
 use serde_json::Value;
 use solana_sha256_hasher::hashv;
@@ -37,9 +37,7 @@ fn the_sdk_seeds_are_the_programs() {
         let slot: u64 = s["slot"].as_str().unwrap().parse().unwrap();
         let hash: [u8; 32] = bytes(&s["slotHash"]);
         let beta: [u8; 64] = bytes(&s["beta"]);
-        let alpha: [u8; 32] = bytes(&s["alpha"]);
         assert_eq!(hex::encode(seeded_beta(&beta, slot, &hash)), s["seeded"].as_str().unwrap(), "seed {i}: seeded");
-        assert_eq!(hex::encode(fallback_beta(&alpha, slot, &hash)), s["fallback"].as_str().unwrap(), "seed {i}: fallback");
     }
 }
 
@@ -61,7 +59,6 @@ fn the_sdk_parity_derivations_are_the_programs() {
     let hash: [u8; 32] = core::array::from_fn(|i| 255 - i as u8);
     let pk: [u8; 32] = core::array::from_fn(|i| i as u8);
     assert_eq!(hex::encode(seeded_beta(&beta, 77, &hash)), parity["seeded beta"].as_str().unwrap());
-    assert_eq!(hex::encode(fallback_beta(&beta[..32].try_into().unwrap(), 77, &hash)), parity["fallback beta"].as_str().unwrap());
     assert_eq!(vrf_key_alpha(&pk), hashv(&[crate::VRF_KEY_DOMAIN, crate::ID.as_ref(), &pk]).to_bytes());
     assert_eq!(hex::encode(hashv(&[crate::VRF_KEY_DOMAIN, RECORDED_PROGRAM.as_ref(), &pk]).to_bytes()), parity["the VRF key's alpha"].as_str().unwrap());
 }

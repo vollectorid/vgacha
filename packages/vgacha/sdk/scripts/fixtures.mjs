@@ -9,9 +9,9 @@
 // The pricing and draw-plan references (pricing.json, draws.json) were
 // computed by the JavaScript client the SDK replaced, an independent
 // implementation checked against the program on a validator; they are kept as
-// committed and never computed again by the SDK they check. The seeded and
-// fallback outputs in vrf.json are kept as committed too, and the program's
-// own derivations check them (src/seed_vectors.rs). This script re-proves
+// committed and never computed again by the SDK they check. The seeded
+// outputs in vrf.json are kept as committed too, and the program's own
+// derivations check them (src/seed_vectors.rs). This script re-proves
 // the seeds' inputs with the Rust prover and fails if they no longer match
 // those references.
 //
@@ -38,7 +38,7 @@ const rfc = [];
 for (let i = 0; i < strs.length; i += 4) rfc.push({ publicKey: strs[i], alpha: strs[i + 1], proof: strs[i + 2], beta: strs[i + 3] });
 
 // Proofs by the Rust prover, on the same inputs as the committed seeds; their
-// seeded and fallback outputs are the committed references.
+// seeded output is the committed reference.
 const committed = JSON.parse(fs.readFileSync(path.join(out, "vrf.json"), "utf8"));
 let x = 0x1234_5678;
 const rnd = (n) => Uint8Array.from({ length: n }, () => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return x & 0xff; });
@@ -53,7 +53,7 @@ for (let i = 0; i < 8; i++) {
   for (const k of Object.keys(fresh)) {
     if (!ref || ref[k] !== fresh[k]) throw new Error(`seed ${i}: ${k} is not the committed reference's (the inputs or the prover changed)`);
   }
-  seeds.push({ ...fresh, seeded: ref.seeded, fallback: ref.fallback });
+  seeds.push({ ...fresh, seeded: ref.seeded });
 }
 
 fs.mkdirSync(out, { recursive: true });

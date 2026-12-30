@@ -290,13 +290,6 @@ impl World {
         accounts.extend(self.page_metas());
         self.ix(accounts, args::FulfillBeacon { signature }.data())
     }
-    /// `submitter` draws pull `id` by the fallback, with every page.
-    pub fn fulfill_fallback_ix(&self, submitter: &Pubkey, id: u64) -> Instruction {
-        let mut accounts = acc::FulfillFallback { submitter: *submitter, config: self.cfg_key(), root: self.root, request: self.pull_key(id),
-            slot_hashes: SLOT_HASHES }.to_account_metas(None);
-        accounts.extend(self.page_metas());
-        self.ix(accounts, args::FulfillFallback {}.data())
-    }
     /// Every page, writable, as a draw takes them.
     fn page_metas(&self) -> Vec<AccountMeta> { self.pages().into_iter().map(|p| AccountMeta::new(p, false)).collect() }
     /// `settler` settles draw `index` of pull `id` against `asset`'s position,

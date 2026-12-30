@@ -248,7 +248,17 @@ describe("governance, as the JavaScript client read it", () => {
       .u32(1).u8(1).u32(4).raw([2, 0, 0, 3]).u32(4).raw([5, 0, 0, 0]).u32(0).bytes();
     m.set(await proposalAt(ms, 8n), { owner: SQUADS_V4_PROGRAM_ADDRESS, data: proposalBytes(ms, 8n, "active", 1_700_000_008n, [vault]) });
     m.set(await transactionAt(ms, 8n), { owner: SQUADS_V4_PROGRAM_ADDRESS, data: close });
+    // The same Close naming no program, which the loader takes for a buffer only.
+    const spare = writer().raw(disc("VaultTransaction")).key(ms).key(ms).u64(9n).u8(255).u8(0).u8(253).u32(0).u8(1).u8(1).u8(2).u32(3)
+      .key(vault).key(BPF_LOADER_UPGRADEABLE_ADDRESS).key(programData)
+      .u32(1).u8(1).u32(3).raw([2, 0, 0]).u32(4).raw([5, 0, 0, 0]).u32(0).bytes();
+    m.set(await proposalAt(ms, 9n), { owner: SQUADS_V4_PROGRAM_ADDRESS, data: proposalBytes(ms, 9n, "active", 1_700_000_009n, [vault]) });
+    m.set(await transactionAt(ms, 9n), { owner: SQUADS_V4_PROGRAM_ADDRESS, data: spare });
     const { pending } = await fetchPendingChanges({ rpc: fakeAccountsRpc(m), multisig: ms });
+    const buffer = pending.find((p) => p.index === "9")!;
+    expect(buffer).toMatchObject({ opaque: false, undocumented: false });
+    expect(buffer.actions[0]).toEqual({ kind: "close_buffer", account: programData, recipient: vault });
+    expect(describeChange(buffer.actions[0])).toBeNull();
     const opaque = pending.find((p) => p.index === "7")!;
     expect(opaque).toMatchObject({ opaque: true, undocumented: true });
     expect(opaque.actions[0]!.kind).toBe("opaque");

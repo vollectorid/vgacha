@@ -5,33 +5,35 @@ and works with.
 
 ## 2.0.0
 
-For the program's v1.1.0. It draws a pull the bot did not prove from drand's
-public beacon, and the SDK's names follow. This is a major version.
+For the program's v1.1.1. It draws a pull the bot did not prove from drand's
+public beacon, and from nothing else, and the SDK's names follow. This is a
+major version.
 
 - `getLateDrawInstructions` takes the place of
   `getFulfillFallbackInstructions`. It draws the oldest pull past its timeout
-  from its beacon round (`fulfill_beacon`), or from a slot hash where the
-  beacon does not draw it (`fulfill_fallback`). Its `randomness` says which
-  (`how`), with the round and signature or the slot and hash. It was `seed`
-  and `seedSlot`.
-- `getFulfillLateInstructions` and `lateBeta` build one pull's late draw from
-  its randomness, as `getFulfillPullInstructions` and `seededBeta` do from a
-  proof.
+  from its beacon round (`fulfill_beacon`), and gives the `round` and its
+  `signature` where it gave `seed` and `seedSlot`.
+- `getFulfillBeaconInstructions` and `beaconBeta` build one pull's late draw
+  from its round's signature, as `getFulfillPullInstructions` and
+  `seededBeta` do from a proof.
 - The beacon is in `BEACON`, `beaconRoundOf`, `beaconRoundTime`,
-  `verifyBeacon`, `fetchBeaconSignature`, `beaconBeta`, `beaconDraws`,
-  `canBeProven` and `fallbackOpensAt`, with the program's limits in
-  `MAX_FULFILL_TIMEOUT_SECS`, `BEACON_GRACE_SECS` and `RESTART_SETTLE_SLOTS`.
-  A round no endpoint gives throws the new `BEACON_UNAVAILABLE`.
+  `verifyBeacon`, `fetchBeaconSignature` and `canBeProven`, with the longest
+  timeout in `MAX_FULFILL_TIMEOUT_SECS`. A round no endpoint gives throws the
+  new `BEACON_UNAVAILABLE`.
 - `fetchPullResult` reads `PullDrawnBeacon` into `beacon`. `verifyPull`
   proves such a draw from its events alone, at any time: `how` is
   `"beacon"`, and `checks` has `beacon` and `beaconRound`. Its `request` also
   takes `requestedAt`.
-- `fallbackFirstSlot` is gone. Read the request's `fallbackSlot`, which is
-  what it returned.
+- What drew a pull from a slot hash is gone with the program's
+  `fulfill_fallback`: `fallbackSeedFrom`, `fallbackBeta`, `fallbackFirstSlot`,
+  a result's `fallback` and its checks. A request's `fallbackSlot` is now
+  `proofUntilSlot`, the last slot for its proof.
+- The program refuses a pull paid soon after a cluster restart, with
+  `RestartedRecently`.
 - `clockFrom` reads the Clock sysvar's bytes, as `rentFrom` does the Rent
   sysvar's, and the sysvars the pool reads have their addresses exported
   (`SYSVAR_CLOCK_ADDRESS`, `SYSVAR_RENT_ADDRESS`,
-  `SYSVAR_SLOT_HASHES_ADDRESS`, `SYSVAR_LAST_RESTART_SLOT_ADDRESS`).
+  `SYSVAR_SLOT_HASHES_ADDRESS`).
 - `fetchPendingChanges` says a read is partial only when proposals were left
   unread. When the RPC refuses the scan, the proposals are read by index
   instead: the latest `recent` of them, now 1,000 by default (it was 25),
@@ -50,8 +52,12 @@ public beacon, and the SDK's names follow. This is a major version.
 - `getFulfillPullInstructions` takes `draws`, the pull's count, so a batch
   counts the compute of the draws it makes: seven pulls of one a transaction,
   five of ten. It refuses more pages than a pull can land on.
-  `getFulfillLateInstructions` takes it too: five late pulls of one a
+  `getFulfillBeaconInstructions` takes it too: five late pulls of one a
   transaction, four of ten.
+- `ERRORS.md` lists every error of the program, with its code and what it
+  means, generated from the IDL.
+- A proposal that closes a loader buffer is told from one that closes a
+  program: its kind is `close_buffer`, and it is not `undocumented`.
 - An instruction may carry its own `cost` (`CostedInstruction`,
   `InstructionCost`), which packing counts in place of the table's.
 - `packInstructionGroups` puts `first` in a transaction of its own when the

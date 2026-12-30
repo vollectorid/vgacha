@@ -100,10 +100,6 @@ pub struct PullDrawn { pub id: u64, pub proof: [u8; 80] }
 /// the pull was paid. Anyone can verify it against the network's public key, for good.
 #[event]
 pub struct PullDrawnBeacon { pub id: u64, pub round: u64, pub signature: [u8; 64], pub requested_at: i64, pub fulfill_timeout_secs: i64 }
-/// A pull was drawn by the fallback. The hash of `slot` (the first slot of its
-/// window that has one) seeded the draw, checkable against SlotHashes.
-#[event]
-pub struct PullDrawnFallback { pub id: u64, pub slot: u64, pub slot_hash: [u8; 32] }
 /// A proven pull's draw seed: the VRF output mixed with the hash of the slot the
 /// pull was paid in (unknown to anyone, the VRF key holder included, when it was
 /// signed). With the proof, everything needed to replay the draw.

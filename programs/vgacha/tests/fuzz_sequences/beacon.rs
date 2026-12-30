@@ -1,12 +1,9 @@
 //! Pulls drawn by drand's beacon, on the compiled program: one draw per pull
-//! whoever sends it and whenever, each deadline to the second, the pulls a
-//! cluster restart sends to the fallback, a long queue left by the bot, and the
-//! network's own signatures on the binary untouched.
+//! whoever sends it and whenever, each deadline to the second, no pull paid soon
+//! after a cluster restart, a long queue left by the bot, and the network's own
+//! signatures on the binary untouched.
 
 use super::*;
-
-/// How long after its timeout only the beacon draws a pull.
-const GRACE: i64 = vgacha::BEACON_GRACE_SECS;
 
 impl World {
     /// Sets the chain's clock to `time` and its slot to `slot`.
@@ -34,14 +31,13 @@ impl World {
 }
 
 /// The draw a pull gets from its beacon round is the same from any sender at
-/// any time, minutes or months after it was paid. The fallback's, as its windows
-/// pass, is not: the reason it opens only once the beacon had its hour.
+/// any time, minutes or months after it was paid, whatever slots have gone by. So
+/// whoever waits gets nothing for it.
 #[test]
 #[ignore = "needs FUZZ_FIXTURES: scripts/vgacha/fuzz-prepare.sh"]
 fn a_pull_has_one_draw_by_the_beacon_whoever_sends_it_and_whenever() {
     const SEED: u64 = 0x1f83_d9ab_fb41_bd6b;
     let fix = fixtures();
-    let mut redrawn = 0;
     for s in 1..=4u64 {
         let mut w = setup(&fix, SEED.wrapping_mul(s) | 1);
         assert!(w.with_a_pull_waiting().is_some(), "no pull waiting");
@@ -49,35 +45,25 @@ fn a_pull_has_one_draw_by_the_beacon_whoever_sends_it_and_whenever() {
         let timeout = w.config().fulfill_timeout_secs;
         let base = w.svm.clone();
         let senders = [w.attacker.insecure_clone(), w.actors[0].insecure_clone(), w.admin.insecure_clone()];
-        let (mut by_beacon, mut by_fallback) = (BTreeSet::new(), BTreeSet::new());
-        for (k, late) in [2, 60, GRACE - 1, GRACE, 86_400, 200 * 86_400].into_iter().enumerate() {
+        let mut draws = BTreeSet::new();
+        for (k, late) in [2, 60, 3_599, 3_600, 86_400, 200 * 86_400].into_iter().enumerate() {
             for windows in [0u64, 1, 7] {
                 w.svm = base.clone();
-                w.at(req.fallback_slot + 2 + windows * req.fallback_window, req.requested_at + timeout + late);
+                w.at(req.proof_until_slot + 2 + windows * slot_hashes_len(), req.requested_at + timeout + late);
                 let sender = &senders[(k + windows as usize) % senders.len()];
                 let i = w.fulfill_beacon_ix(&sender.pubkey(), id, signature);
                 assert!(w.send("fulfill_beacon", vec![i], &[sender]), "{late} s late: {}", w.last_err);
-                by_beacon.insert(w.drawn(id));
-                if late >= GRACE {
-                    w.svm = base.clone();
-                    w.at(req.fallback_slot + 2 + windows * req.fallback_window, req.requested_at + timeout + late);
-                    let i = w.fulfill_fallback_ix(&sender.pubkey(), id);
-                    assert!(w.send("fulfill_fallback", vec![i], &[sender]), "{late} s late: {}", w.last_err);
-                    by_fallback.insert(w.drawn(id));
-                }
+                draws.insert(w.drawn(id));
             }
         }
-        assert_eq!(by_beacon.len(), 1, "the beacon drew pull {id} in more than one way");
-        redrawn += (by_fallback.len() > 1) as u32;
-        eprintln!("  seed {s}: one draw by the beacon at 18 moments, {} by the fallback over 3 windows", by_fallback.len());
+        assert_eq!(draws.len(), 1, "pull {id} was drawn in more than one way");
     }
-    assert!(redrawn > 0, "the fallback's windows never changed a draw, so this shows nothing");
 }
 
 /// Every deadline of a pull not proven, to the second and the slot: the proof
 /// until its beacon round is due by the clock, or its slots are over, the beacon
-/// from that very moment, the fallback an hour after the timeout. Whatever is not the round's
-/// one signature is refused at any time.
+/// alone from that very moment and for good. Whatever is not the round's one
+/// signature is refused at any time.
 #[test]
 #[ignore = "needs FUZZ_FIXTURES: scripts/vgacha/fuzz-prepare.sh"]
 fn a_late_pulls_deadlines_hold_to_the_second() {
@@ -92,7 +78,7 @@ fn a_late_pulls_deadlines_hold_to_the_second() {
     let sender = w.attacker.insecure_clone();
     let me = sender.pubkey();
     let base = w.svm.clone();
-    let (proof, beacon, fallback) = (w.fulfill_ix(&me, id, w.proof_of(id), true), w.fulfill_beacon_ix(&me, id, signature), w.fulfill_fallback_ix(&me, id));
+    let (proof, beacon) = (w.fulfill_ix(&me, id, w.proof_of(id), true), w.fulfill_beacon_ix(&me, id, signature));
     let open = |w: &mut World, slot: u64, time: i64| {
         let mut tried = |i: &Instruction, refusal: E| {
             w.svm = base.clone();
@@ -101,27 +87,24 @@ fn a_late_pulls_deadlines_hold_to_the_second() {
             assert!(ok || w.last_err.contains(&code(refusal)), "slot {slot}, time {time}: {}", w.last_err);
             ok
         };
-        (tried(&proof, E::ProofTooLate), tried(&beacon, E::FallbackNotReady), tried(&fallback, E::FallbackNotReady))
+        (tried(&proof, E::ProofTooLate), tried(&beacon, E::BeaconNotDue))
     };
-    let (first, last) = (req.requested_slot + 1, req.fallback_slot - 1);
+    let (first, last) = (req.requested_slot + 1, req.proof_until_slot - 1);
     // Until its round is due, to the last second and the last slot: the proof alone.
     for (slot, time) in [(first, req.requested_at), (first, ends - 1), (last, ends - 1)] {
-        assert_eq!(open(&mut w, slot, time), (true, false, false), "slot {slot}, time {time}");
+        assert_eq!(open(&mut w, slot, time), (true, false), "slot {slot}, time {time}");
     }
-    // From then on by the clock, by slots or by both: the beacon alone, until an hour after the timeout.
-    for (slot, time) in [(first, ends), (last, ends), (last + 1, ends - 1), (last + 2, ends), (last + 2, timed_out + GRACE - 1)] {
-        assert_eq!(open(&mut w, slot, time), (false, true, false), "slot {slot}, time {time}");
+    // From then on by the clock, by slots or by both: the beacon alone, a year later too.
+    for (slot, time) in [(first, ends), (last, ends), (last + 1, ends - 1), (last + 2, ends), (last + 2, timed_out + 3_600), (last + 90_000_000, timed_out + 365 * 86_400)] {
+        assert_eq!(open(&mut w, slot, time), (false, true), "slot {slot}, time {time}");
     }
-    // Then the fallback too, once the chain holds a hash from its slot on (one slot in nine has none).
-    assert_eq!(open(&mut w, last + 1, timed_out + GRACE), (false, true, false));
-    assert_eq!(open(&mut w, last + 3, timed_out + GRACE), (false, true, true));
 
     // Not the round's signature: another round's, the point negated, a coordinate past the prime, no point at all.
     let mut unsigned = signature;
     unsigned[63] ^= 1;
     for (what, bad) in [("the round before", beacon_signature(round - 1)), ("the round after", beacon_signature(round + 1)), ("a tampered one", unsigned), ("zeros", [0; 64]), ("ones", [0xff; 64])] {
         w.svm = base.clone();
-        w.at(last + 2, ends + GRACE);
+        w.at(last + 2, ends + 3_600);
         let i = w.fulfill_beacon_ix(&me, id, bad);
         eprintln!("  refused: {what}");
         w.fails_with("attack: a beacon signature that is not the round's", vec![i], &[&sender], E::BadBeacon);
@@ -140,64 +123,62 @@ fn a_late_pulls_deadlines_hold_to_the_second() {
 }
 
 /// After a halt the chain's clock lags the world's, so a pull paid soon after a
-/// restart could have its round already out. The beacon refuses those, and the
-/// fallback, whose hash nobody knows yet, draws them with no hour to wait. So it
-/// goes too for a pull that was waiting when the cluster restarted.
+/// restart could have its round already out, and whoever pays would know its draw.
+/// So none is paid until the clock has surely caught up, and the pulls that waited
+/// through the restart, whose rounds nobody knew when they were paid, are drawn as
+/// always.
 #[test]
 #[ignore = "needs FUZZ_FIXTURES: scripts/vgacha/fuzz-prepare.sh"]
-fn a_pull_paid_soon_after_a_restart_skips_the_beacon() {
+fn no_pull_is_paid_soon_after_a_restart() {
     const SEED: u64 = 0x510e_527f_ade6_82d1;
     let fix = fixtures();
     let mut w = setup(&fix, SEED);
-    assert!(w.with_a_pull_waiting().is_some(), "no pull waiting");
-    let (id, req, signature) = w.waiting();
-    let ends = req.requested_at + w.config().fulfill_timeout_secs;
-    let sender = w.attacker.insecure_clone();
-    let (beacon, fallback) = (w.fulfill_beacon_ix(&sender.pubkey(), id, signature), w.fulfill_fallback_ix(&sender.pubkey(), id));
-    // The pull's slot is moved, not the restart's, so both sides of the day of slots can be reached.
-    let key = w.pull_key(id);
-    let paid_at = 1_000_000u64;
-    let mut account = w.svm.get_account(&key).unwrap();
-    let mut data = req.clone();
-    (data.requested_slot, data.fallback_slot) = (paid_at, paid_at + 120);
-    let mut bytes = Vec::new();
-    anchor_lang::AccountSerialize::try_serialize(&data, &mut bytes).unwrap();
-    account.data[..bytes.len()].copy_from_slice(&bytes);
-    w.svm.set_account(key, account).unwrap();
-    w.at(paid_at + 200, ends + 60);
-    let base = w.svm.clone();
+    w.pool_of(12, 100 * USD);
+    let player = w.actors[0].insecure_clone();
+    assert!(w.pull(&player, 1), "{}", w.last_err);
     let settle = vgacha::RESTART_SETTLE_SLOTS;
-    for (restart, by_beacon) in [(0, true), (1, true), (paid_at - settle, true), (paid_at - settle + 1, false), (paid_at - 1, false), (paid_at, false), (paid_at + 1, false), (paid_at + 150, false)] {
-        for (i, ok, refusal) in [(&beacon, by_beacon, E::BeaconUnsettled), (&fallback, !by_beacon, E::FallbackNotReady)] {
-            w.svm = base.clone();
-            w.svm.set_sysvar(&LastRestartSlot { last_restart_slot: restart });
-            let went = w.send("after a restart", vec![i.clone()], &[&sender]);
-            assert_eq!(went, ok, "restart at {restart}, pull paid at {paid_at}: {}", w.last_err);
-            assert!(went || w.last_err.contains(&code(refusal)), "restart at {restart}: {}", w.last_err);
-        }
+    let now = 2_000_000u64;
+    w.at(now, w.now() + 5);
+    let base = w.svm.clone();
+    for (restart, open) in [(0, true), (1, true), (now - settle, true), (now - settle + 1, false), (now - 1, false), (now, false)] {
+        w.svm = base.clone();
+        w.svm.set_sysvar(&LastRestartSlot { last_restart_slot: restart });
+        assert_eq!(w.pull(&player, 1), open, "restart at {restart}, now {now}: {}", w.last_err);
+        assert!(open || w.last_err.contains(&code(E::RestartedRecently)), "restart at {restart}: {}", w.last_err);
+        // The pull that was waiting: by its proof in time, by the beacon after it.
+        let (id, req, signature) = w.waiting();
+        let sender = w.attacker.insecure_clone();
+        w.at(now + 1, req.requested_at + w.config().fulfill_timeout_secs + 4);
+        let i = w.fulfill_beacon_ix(&sender.pubkey(), id, signature);
+        assert!(w.send("fulfill_beacon", vec![i], &[&sender]), "restart at {restart}: {}", w.last_err);
     }
 }
 
-/// A freeze longer than the beacon's hour keeps that hour: when it ends, by itself
-/// or lifted, the beacon alone draws the pulls that waited through it. Were the
-/// fallback open too, the first sender would pick between two draws.
+/// A freeze holds the beacon too. When it ends, by itself or lifted, the beacon
+/// draws the pulls that waited through it, and what they draw is what they would
+/// have drawn before it.
 #[test]
 #[ignore = "needs FUZZ_FIXTURES: scripts/vgacha/fuzz-prepare.sh"]
-fn a_freezes_end_opens_the_beacon_alone() {
+fn a_freeze_changes_no_draw() {
     const SEED: u64 = 0x1f83_d9ab_fb41_bd6c;
     let fix = fixtures();
     for lifted in [false, true] {
         let mut w = setup(&fix, SEED);
         assert!(w.with_a_pull_waiting().is_some(), "no pull waiting");
         let (id, _, signature) = w.waiting();
+        let sender = w.attacker.insecure_clone();
+        let beacon = w.fulfill_beacon_ix(&sender.pubkey(), id, signature);
+        let base = w.svm.clone();
+        w.warp(w.config().fulfill_timeout_secs + 4);
+        assert!(w.send("fulfill_beacon", vec![beacon.clone()], &[&sender]), "{}", w.last_err);
+        let unfrozen = w.drawn(id);
+        w.svm = base;
         let (admin, guardian) = (w.admin.insecure_clone(), w.actors[1].insecure_clone());
         let i = w.admin_ix(&admin.pubkey(), args::SetGuardian { guardian: guardian.pubkey() });
         assert!(w.send("set_guardian", vec![i], &[&admin]), "{}", w.last_err);
         let i = w.guardian_ix(&guardian.pubkey(), args::GuardianFreeze {});
         assert!(w.send("guardian_freeze", vec![i], &[&guardian]), "{}", w.last_err);
-        let sender = w.attacker.insecure_clone();
-        let (beacon, fallback) = (w.fulfill_beacon_ix(&sender.pubkey(), id, signature), w.fulfill_fallback_ix(&sender.pubkey(), id));
-        w.warp(2 * GRACE);
+        w.warp(7_200);
         w.fails_with("the beacon during a freeze", vec![beacon.clone()], &[&sender], E::Frozen);
         if lifted {
             let i = w.lift_ix(&admin.pubkey(), w.config().frozen_until);
@@ -205,15 +186,8 @@ fn a_freezes_end_opens_the_beacon_alone() {
         } else {
             w.warp(w.config().frozen_until - w.now());
         }
-        let ended = w.config().frozen_until;
-        assert!(w.now() >= ended && w.now() < ended + 60);
-        let base = w.svm.clone();
-        w.warp(ended + GRACE - 1 - w.now());
-        w.fails_with("the fallback within an hour of a freeze's end", vec![fallback.clone()], &[&sender], E::FallbackNotReady);
-        w.warp(9);
-        assert!(w.send("fulfill_fallback", vec![fallback], &[&sender]), "{}", w.last_err);
-        w.svm = base;
         assert!(w.send("fulfill_beacon", vec![beacon], &[&sender]), "{}", w.last_err);
+        assert_eq!(w.drawn(id), unfrozen, "a freeze changed what a pull draws");
     }
 }
 

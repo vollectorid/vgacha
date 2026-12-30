@@ -1,6 +1,6 @@
 [package]
 name = "vgacha"
-version = "1.1.0"
+version = "1.1.1"
 description = "The program behind VGacha, a community gacha on Solana. List a collectible and it is paid from every pull, or pull for a chance at any collectible in the pool."
 edition = "2021"
 license = "BUSL-1.1"

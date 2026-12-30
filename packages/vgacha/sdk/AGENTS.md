@@ -62,9 +62,9 @@ verifyPull(pull, key).valid;                          // what was proven; see ch
   or `TIMEOUT` too. A pull that already landed is refused (`StaleNonce`), so
   it is never paid twice. Never build a new pull to retry, because it takes
   the next nonce and is a second paid pull.
-- `verifyPull(...).valid` is true only for what was proven. A
-  fallback draw needs the open request account and the SlotHashes sysvar
-  (`request`, `slotHashes`), and `check.checks` says what ran.
+- `verifyPull(...).valid` is true only for what was proven, and
+  `check.checks` says what ran. The open request account and the SlotHashes
+  sysvar (`request`, `slotHashes`) tie the input to the pull too.
 - The player signs a maximum per collectible (`plan.maxTotal` in all), and
   the unused part is refunded after the draw.
 

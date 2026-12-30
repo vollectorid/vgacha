@@ -12,7 +12,7 @@ import {
   ACC_SCALE, BPF_LOADER_UPGRADEABLE_ADDRESS, CollectibleKind, VGACHA_PROGRAM_ADDRESS, MPL_CORE_PROGRAM_ADDRESS, PositionStatus, RequestStatus, WEIGHT_SCALE,
   findAllowedPda, findAuthorityPda, findConfigPda, findOwedPda, findPositionPda, findRentFundPda, findRequestPda, findPlayerStatePda, findVaultPda,
   getClaimInstructions, getClaimManyInstructions, getClaimOwedInstructions, getDepositManyInstructions, getEndRepriceWindowInstruction,
-  getEvictBlockedInstructions, getFinishWithdrawInstructions, getFulfillPullInstructions, getGrowAccountInstruction, getLateDrawInstructions,
+  getEvictBlockedInstructions, getFinishWithdrawInstructions, getFulfillPullInstructions, getGrowAccountInstruction,
   getOpenRepriceWindowInstructionAsync, getOwedEncoder, getPageSize, getPullInstructions, getReclaimRentInstructions, getRefillKeeperInstructions, getTakeRentSurplusInstructions,
   getRefundPullInstructions, getRelistInstructions, getRestInstructions, getPlayerStateEncoder, getRootSize, getSetKeeperInstructionAsync, getSetValueInstructions,
   getSettleInstructions, getStrandLeavingInstructions, getStrandParkedInstructions, getSweepFeesInstructions, getTakeRentSurplusInstructionAsync,
@@ -23,7 +23,6 @@ import {
   rentSysvar, rootBytes, SLOT_HASHES, slotHashes, tokenAccount, type Stored,
 } from "./pool-fixture.js";
 import { goldens, instructionView as kitView, type InstructionView as View } from "./golden.js";
-import { hex } from "./helpers.js";
 
 const PROGRAM = VGACHA_PROGRAM_ADDRESS;
 const USD = 1_000_000n;
@@ -129,7 +128,7 @@ async function world(fields: Record<string, unknown> = {}): Promise<Map<string, 
   m.set(who.drawnRequest, program(pullBytes(who.player, [who.s1, who.s2], { id: 6n, refund: 3n * USD, price: 20n * USD })));
   m.set(who.awaitingRequest, program(pullBytes(who.player, [], {
     id: 7n, count: 2, requestedCount: 2, status: RequestStatus.Awaiting, alpha: new Uint8Array(32).fill(9), requestedSlot: 90n, maxUnitPrice: 10n ** 15n,
-    fallbackSlot: 100n, fallbackWindow: 512n,
+    proofUntilSlot: 100n,
   })));
   // Sysvars: the clock at slot 110 now, SlotHashes from 110 down to 105, Rent.
   m.set(CLOCK, clockAt(now, 110n));
@@ -310,15 +309,6 @@ describe("the same keeper instructions as the JavaScript client", () => {
     // The new page's address is a fresh key each time, so it is named "PAGE" here.
     const fresh = (v: View, page: string) => ({ ...v, accounts: v.accounts.map((a) => (a.address === page ? { ...a, address: "PAGE" } : a)) });
     expect(ours!.instructions.map(kitView).map((v) => fresh(v, ours!.page))).toEqual(g("add_page"));
-  });
-
-  it("fulfill_fallback: the same seed, pages and draws", async () => {
-    const { rpc } = await readers({ leavingCount: 0, parkedCount: 0 });
-    const ours = await getLateDrawInstructions({ rpc, submitter: signer(who.keeper), beaconSignature: async () => null });
-    expect(ours!.instructions.map(kitView)).toEqual(g("fulfill_fallback"));
-    expect(ours!.collectibles).toEqual(g("fulfill_fallback: collectibles drawn"));
-    if (ours!.randomness.how !== "fallback") throw new Error("drawn by the beacon, whose signature could not be had");
-    expect([ours!.randomness.slot, hex(ours!.randomness.hash), ours!.plan.charged]).toEqual(g("fulfill_fallback: seed slot, seed hash, charged"));
   });
 
   it("fulfill_pull: the proof and the pages after the named accounts", async () => {

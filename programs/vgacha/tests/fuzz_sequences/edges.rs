@@ -370,8 +370,8 @@ fn deposit_pnft_takes_only_a_one_of_one_pnft() {
 /// collectible or more than MAX_PULLS (BadCount), priced past its maximum
 /// (PriceMoved), for more than the free collectibles (NotEnoughCollectibles) or with fewer
 /// free than the pool's minimum (PoolTooSmall); a waiting pull refunded
-/// (NothingToRefund), settled (BadRequestState), drawn by the beacon or the
-/// fallback within its timeout (FallbackNotReady), by its proof in its own slot (SeedNotReady) or
+/// (NothingToRefund), settled (BadRequestState), drawn by the beacon
+/// within its timeout (BeaconNotDue), by its proof in its own slot (SeedNotReady) or
 /// without its pages (MissingPage); the keeper's refills with refills turned
 /// off (KeeperNotSet), with the keeper over its floor (KeeperNotLow), from fees
 /// while the rent fund has a surplus (RentSurplusFirst), from the fund with
@@ -455,10 +455,8 @@ fn each_refusal_names_its_reason() {
     let some = assets[0];
     let i = w.settle_ix(&stranger.pubkey(), id, 0, some, w.to_usdc(&w.position(&some).unwrap().depositor));
     w.fails_with("a settlement of a pull not drawn yet", vec![i], &[&stranger], E::BadRequestState);
-    let i = w.fulfill_fallback_ix(&stranger.pubkey(), id);
-    w.fails_with("the fallback before the pull's fallback slot", vec![i], &[&stranger], E::FallbackNotReady);
     let i = w.fulfill_beacon_ix(&stranger.pubkey(), id, w.beacon_signature_of(&w.request(id).unwrap()));
-    w.fails_with("the beacon while the pull can still be proven", vec![i], &[&stranger], E::FallbackNotReady);
+    w.fails_with("the beacon while the pull can still be proven", vec![i], &[&stranger], E::BeaconNotDue);
     let i = w.fulfill_ix(&stranger.pubkey(), id, w.proof_of(id), true);
     w.fails_with("a proof in the pull's own slot, its hash not yet in SlotHashes", vec![i], &[&stranger], E::SeedNotReady);
     w.warp(1);

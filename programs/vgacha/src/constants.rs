@@ -39,8 +39,6 @@ pub(crate) const ALPHA_DOMAIN: &[u8] = b"vgacha-v3";
 pub(crate) const VRF_KEY_DOMAIN: &[u8] = b"vgacha-vrf-key-v1";
 /// Domain of the beacon's draw (fulfill_beacon), apart from the VRF's.
 pub(crate) const BEACON_DOMAIN: &[u8] = b"vgacha-beacon-v1";
-/// Domain of the fallback draw (fulfill_fallback), apart from both.
-pub(crate) const FALLBACK_DOMAIN: &[u8] = b"vgacha-fallback-v1";
 /// How long new pulls may still join once a withdrawal (LEAVING) or a relisted
 /// collectible (PARKED) waits, before they are refused until the wait is over
 /// (ExitsFirst, ParkedFirst). The bot completes either within seconds of a
@@ -105,17 +103,12 @@ pub const RENT_FUND_RESERVE_PAGES: u64 = 2;
 /// time of every pull paid in between, and so on down the queue, so the ceiling
 /// keeps the timeout inside those slots.
 pub const MAX_FULFILL_TIMEOUT_SECS: i64 = 90;
-/// How long after a pull's timeout, or the end of a freeze that outlasted it, only
-/// the beacon may draw it (`fallback_opens_at`). Its draw is the same whoever
-/// sends it and whenever. The fallback's changes with every window of slots, so
-/// it opens only after this, for a beacon that stopped.
-pub const BEACON_GRACE_SECS: i64 = 3_600;
-/// For how many slots after a cluster restart the pulls paid are drawn by the
-/// fallback instead of the beacon (`beacon_draws`): a day of 200 ms slots. After a
-/// halt the chain's clock lags the world's and catches up at most as fast as time
-/// passes, so until then a pull's round could be out before the pull is paid. A
-/// stall the cluster recovers from without a restart leaves no such mark: see the
-/// README's Known limits.
+/// For how many slots after a cluster restart no pull may be paid
+/// (`restarted_recently`): a day of 200 ms slots, two of 400 ms. After a halt the
+/// chain's clock lags the world's and catches up at most as fast as time passes, so
+/// until then a pull's beacon round could be out before the pull is paid, and
+/// whoever pays would know what it draws. A stall the cluster recovers from without
+/// a restart leaves no such mark: see the README's Known limits.
 pub const RESTART_SETTLE_SLOTS: u64 = 432_000;
 
 /// Slot capacity of a page account. The pool's page size (`page_slots`) is set at

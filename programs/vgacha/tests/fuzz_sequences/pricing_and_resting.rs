@@ -320,7 +320,7 @@ fn resting_cycle(fix: &Path, seed: u64) -> bool {
         w.send("rest", vec![i], &[&attacker])
     };
     // Draws pending are settled first (a valuation in the draw waits for them).
-    let drain = |w: &mut World| { for _ in 0..60 { if w.config().pending_requests == 0 { break; } w.fulfill_pull(); w.draw_late(); w.warp(30); } };
+    let drain = |w: &mut World| { for _ in 0..60 { if w.config().pending_requests == 0 { break; } w.fulfill_pull(); w.fulfill_beacon(); w.warp(30); } };
     // Still in the draw: LIVE, and in its slot. A drawn collectible stays LIVE until
     // its pull is settled, but its slot is cleared at the draw (the program then
     // refuses it as drawn, PositionDrawn), in which case this pool is not the one.

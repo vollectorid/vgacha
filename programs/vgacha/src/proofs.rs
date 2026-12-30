@@ -32,15 +32,11 @@
 //!   more than asked; a never-used slot is taken only once every slot ever
 //!   used is occupied.
 //! - The SlotHashes lookup finds a slot's hash exactly when the slot has an
-//!   entry, and refuses bytes too short for the count they claim. The fallback
-//!   seed is the earliest hash at or after its window's start, the window (the
-//!   SlotHashes entries the pull saw, or fewer if the sysvar holds fewer now)
-//!   being the same for every moment inside it and never starting before the
-//!   sysvar's oldest entry.
+//!   entry, and refuses bytes too short for the count they claim.
 //! - A pull's beacon round is one round, fixed at payment, due less than a
-//!   period after its timeout, and proofs end by the clock when it is due. At
-//!   no moment may a proof and the beacon, or a proof and the fallback, both
-//!   draw it, and near a cluster restart the beacon never does.
+//!   period after its timeout, and proofs end by the clock when it is due. Once
+//!   the beacon may draw it no proof ever may again, and no pull is paid near a
+//!   cluster restart.
 //! - The beacon's field: sums, differences and halvings stay under the prime
 //!   and undo each other. Its products and inverses are checked against
 //!   arkworks' (beacon_tests.rs): solvers do not finish on 256-bit products.
@@ -332,11 +328,11 @@ fn any_waiting_pull() -> (PullRequest, Clock, i64) {
     let mut req: PullRequest = unsafe { core::mem::zeroed() };
     req.requested_at = kani::any();
     req.requested_slot = kani::any();
-    req.fallback_slot = kani::any();
+    req.proof_until_slot = kani::any();
     let timeout: i64 = kani::any();
     kani::assume(req.requested_at >= 0 && req.requested_at < 1 << 40);
     kani::assume(timeout >= 60 && timeout <= MAX_FULFILL_TIMEOUT_SECS);
-    kani::assume(req.fallback_slot > req.requested_slot);
+    kani::assume(req.proof_until_slot > req.requested_slot);
     let clock = Clock { slot: kani::any(), unix_timestamp: kani::any(), ..Clock::default() };
     (req, clock, timeout)
 }
@@ -351,39 +347,28 @@ fn a_pulls_round_is_due_once_no_proof_is_taken() {
     let timed_out = req.requested_at + timeout;
     assert!(due >= timed_out && due < timed_out + beacon::BEACON_PERIOD_SECS);
     // By the clock, a proof is taken to the second the round is due and never from then on.
-    kani::assume(clock.slot < req.fallback_slot);
+    kani::assume(clock.slot < req.proof_until_slot);
     assert_eq!(req.can_be_proven(timeout, &clock), clock.unix_timestamp < due);
 }
 
 #[kani::proof]
-fn a_pull_has_one_way_to_be_drawn_until_the_beacons_hour_is_over() {
+fn once_the_beacon_may_draw_a_pull_no_proof_ever_may() {
     let (req, clock, timeout) = any_waiting_pull();
-    let settled = beacon_draws(req.requested_slot, kani::any());
-    let frozen_until: i64 = kani::any();
-    kani::assume(frozen_until >= 0 && frozen_until < 1 << 40);
-    let proof = req.can_be_proven(timeout, &clock);
-    let beacon = !proof && settled;
-    // fallback_seed refuses any slot up to the pull's fallback slot.
-    let fallback = clock.unix_timestamp >= fallback_opens_at(req.requested_at, timeout, frozen_until, settled) && clock.slot > req.fallback_slot;
-    assert!(!(proof && (beacon || fallback)));
-    if beacon && fallback {
-        // The beacon had its hour, a freeze's time not counted.
-        assert!(clock.unix_timestamp - BEACON_GRACE_SECS >= (req.requested_at + timeout).max(frozen_until));
-    }
-    // And never none for good: past every deadline one of them draws it.
-    if clock.slot > req.fallback_slot && clock.unix_timestamp >= (req.requested_at + timeout).max(frozen_until) + BEACON_GRACE_SECS {
-        assert!(fallback);
-    }
+    kani::assume(!req.can_be_proven(timeout, &clock));
+    // Any moment from then on, the chain's slot and its clock never going back.
+    let later = Clock { slot: kani::any(), unix_timestamp: kani::any(), ..Clock::default() };
+    kani::assume(later.slot >= clock.slot && later.unix_timestamp >= clock.unix_timestamp);
+    assert!(!req.can_be_proven(timeout, &later));
 }
 
 #[kani::proof]
-fn a_restart_keeps_the_beacon_off_the_pulls_around_it() {
-    let (paid, restart): (u64, u64) = (kani::any(), kani::any());
-    let draws = beacon_draws(paid, restart);
+fn a_restart_closes_the_pulls_until_the_clock_has_caught_up() {
+    let (now, restart): (u64, u64) = (kani::any(), kani::any());
+    let recent = restarted_recently(now, restart);
     if restart == 0 {
-        assert!(draws);
+        assert!(!recent);
     } else {
-        assert_eq!(draws, paid >= restart && paid - restart >= RESTART_SETTLE_SLOTS);
+        assert_eq!(recent, now < restart || now - restart < RESTART_SETTLE_SLOTS);
     }
 }
 
@@ -416,7 +401,7 @@ fn the_beacons_halving_is_undone_by_doubling() {
 }
 
 // ---------------------------------------------------------------------------
-// SlotHashes and the fallback seed
+// SlotHashes
 
 /// The most SlotHashes entries the harnesses take.
 const ENTRIES: usize = 5;
@@ -464,61 +449,6 @@ fn slot_hash_lookup_is_exact() {
     if len > 0 {
         assert!(slot_hash_in(&data[..8 + len * SLOT_HASH_ENTRY - 1], slot).is_none());
     }
-}
-
-#[kani::proof]
-#[kani::unwind(7)]
-fn fallback_seed_is_the_windows_earliest_hash() {
-    let len: usize = kani::any();
-    kani::assume(len <= ENTRIES);
-    let (data, slots) = any_slot_hashes(len);
-    let (first, now): (u64, u64) = (kani::any(), kani::any());
-    kani::assume(first < 1 << 61 && now < 1 << 62);
-    // The window the pull stored (the entries it saw), any length.
-    let stored: u64 = kani::any();
-    match fallback_seed_within(entries(&data, len), first, now, stored) {
-        Ok((slot, hash)) => {
-            assert!(now > first && len > 0);
-            // Windows of the stored length, or of the sysvar's when it holds fewer.
-            let w = (len as u64).min(stored.max(1));
-            let start = fallback_window_start(first, now, w);
-            // The window: at or after `first`, on its grid, the last one begun.
-            assert!(start >= first && (start - first) % w == 0);
-            assert!(start < now && now - start <= w);
-            // The earliest entry at or after the start, and its own hash.
-            assert!(slot >= start);
-            assert!(!(0..len).any(|i| slots[i] >= start && slots[i] < slot));
-            assert!((0..len).any(|i| slots[i] == slot));
-            assert_eq!(u64::from_le_bytes(hash[..8].try_into().unwrap()), slot);
-            // Any moment later in the same window draws the same seed.
-            let later: u64 = kani::any();
-            kani::assume(later > now && later <= start + w);
-            assert_eq!(fallback_seed_within(entries(&data, len), first, later, stored).unwrap().0, slot);
-        }
-        Err(_) => {
-            let ready = now > first && len > 0 && {
-                let start = fallback_window_start(first, now, (len as u64).min(stored.max(1)));
-                (0..len).any(|i| slots[i] >= start)
-            };
-            assert!(!ready);
-        }
-    }
-}
-
-/// A window never starts before the sysvar's oldest entry, whatever the chain
-/// skips. SlotHashes holds `w` entries, each a distinct slot before `now`,
-/// so its oldest is at most now - w, and the window's start is at least that.
-/// The earliest hash from the start therefore stays in the sysvar for the
-/// whole window, and nobody can change the seed by waiting.
-#[kani::proof]
-fn a_fallback_window_never_starts_before_the_oldest_entry() {
-    let (first, now, w): (u64, u64, u64) = (kani::any(), kani::any(), kani::any());
-    kani::assume(first < 1 << 62 && now < 1 << 62 && now > first && w > 0 && w <= 1 << 20);
-    let start = fallback_window_start(first, now, w);
-    assert!(start >= first && start < now);
-    // `w` distinct slots all before `now`, so the oldest is at most now - w.
-    kani::assume(now >= w);
-    assert!(start >= now - w);
 }
 
 #[kani::proof]
@@ -756,7 +686,7 @@ fn a_reprice_window_is_never_reopened_early() {
 //     evict_blocked, rest, settle
 //     (earnings_on_leaving, then paid or owed)
 //   fulfill_pull, fulfill_beacon,                 a_draw_is_paid_for_and_keeps_the_pool_solvent,
-//     fulfill_fallback (draw_request)             a_draws_price_splits_without_going_under_zero,
+//     (draw_request)                              a_draws_price_splits_without_going_under_zero,
 //                                                 a_draws_shares_never_add_up_to_more_than_it_brought_in
 //
 // USDC sent to the vault by anyone else only adds to the surplus.
@@ -1008,7 +938,7 @@ fn leaving_is_covered_and_keeps_the_pool_solvent() {
     assert!(e.solvent());
 }
 
-/// One draw (draw_request, from fulfill_pull, fulfill_beacon or fulfill_fallback), charged from
+/// One draw (draw_request, from fulfill_pull or fulfill_beacon), charged from
 /// what its pull paid in: the fee becomes owed to the treasury, the expected
 /// price and the premium join the surplus, and the positions in the draw are
 /// owed at most those two; the drawn collectible's claim moves from the draw to

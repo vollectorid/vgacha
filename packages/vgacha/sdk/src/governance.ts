@@ -589,8 +589,9 @@ function describe(ix: VaultTransaction["instructions"][number], keys: Address[],
   const key = (i: number) => keys[ix.accountIndexes[i]!] ?? null;
   if (program === BPF_LOADER_UPGRADEABLE_ADDRESS) {
     const op = ix.data.length >= 4 ? new DataView(ix.data.buffer, ix.data.byteOffset).getUint32(0, true) : -1;
-    // Close: [account, recipient, authority, program]. Closing a program's data ends the program.
-    if (op === 5) return { kind: "close", account: key(0), recipient: key(1), program: key(3) };
+    // Close: [account, recipient, authority, program?]. The loader closes a program's data, which ends the program,
+    // only when the program is named: without it, only a buffer can be closed.
+    if (op === 5) return key(3) ? { kind: "close", account: key(0), recipient: key(1), program: key(3) } : { kind: "close_buffer", account: key(0), recipient: key(1) };
     // Upgrade: [programdata, program, buffer, spill, rent, clock, authority].
     if (op === 3 && key(1) === programAddress) return { kind: "upgrade", buffer: key(2) };
     // SetAuthority: [account, current, new?].
@@ -629,7 +630,7 @@ export function describeChange(action: ChangeAction | null | undefined, current:
     case "set_vrf_key": return "replaces the key that proves every draw";
     case "set_guardian": return `names ${a.guardian ?? "another"} as the guardian (who can pause the pool, or freeze it for up to 10 days)`;
     case "lift_freeze": return "ends the guardian's freeze before its time, so withdrawals and claims open again at once";
-    case "close": return `closes ${String(action.account ?? "an account")} through the program loader${action.program ? ` (program ${String(action.program)})` : ""}, and a program whose data is closed can no longer run`;
+    case "close": return `closes ${String(action.account ?? "an account")} through the program loader (program ${String(action.program)}), and a program whose data is closed can no longer run`;
     case "opaque": return "does something that cannot be read from the proposal (accounts from an address lookup table), so review it by hand";
     case "set_keeper": return `names ${a.keeper ?? "another"} as the keeper, its share of the fees ${a.shareBps ?? "?"} bps, its allowance up to ${a.allowanceMax ?? "?"} base units`;
     case "set_params": {
@@ -655,8 +656,8 @@ export type PendingChange = {
   actions: ChangeAction[];
   release: ReleaseView | null;
   /**
-   * An upgrade without a matching record_release (same buffer), a loader
-   * Close, or an instruction that cannot be read (opaque). Any of these may
+   * An upgrade without a matching record_release (same buffer), a program
+   * closed, or an instruction that cannot be read (opaque). Any of these may
    * change the program without a release on record.
    */
   undocumented: boolean;

@@ -526,22 +526,21 @@ if (!pull) throw new Error("no pull at that address");
 const { key } = await fetchVrfKeyForPull(rpc, pull); // the key in force when it was paid
 const check = verifyPull(pull, key, { request: openAccount, slotHashes }); // both optional
 check.valid;  // true only for what was proven (below)
-check.how;    // "proof": the pool's VRF; past its timeout, "beacon": a round of drand's, or "fallback": a slot hash
-check.checks; // { proof, alpha, seedSlot, beacon, beaconRound, fallbackSlot, fallbackHash, collectibles }: "passed", "failed" or "unchecked"
+check.how;    // "proof": the pool's VRF, or past its timeout "beacon": a round of drand's
+check.checks; // { proof, alpha, seedSlot, beacon, beaconRound, collectibles }: "passed", "failed" or "unchecked"
 check.seed;   // the 64-byte seed the program drew the collectibles with
 ```
 
 **Where it is read from.** `fetchPullResult` reads the program's own events in
 the pull's payment and draw transactions, and only those the program itself
 emitted. They are `PullRequested` (the input), `PullDrawn` and `PullSeeded`
-(the proof and the slot hash), `PullDrawnBeacon` (the round, its signature
-and what fixed it) or `PullDrawnFallback`, and `CollectibleDrawn` for each
-collectible. The program checked what drew the pull on chain before emitting
-it. Events stay in Solana's transaction history for
-good, so any pull can be checked at any time against an RPC that serves
-history (archive providers do, back to the network's start). The slot hashes
-themselves are kept by the chain for only about three and a half minutes,
-which is why `slotHashes` is optional.
+(the proof and the slot hash) or `PullDrawnBeacon` (the round, its signature
+and what fixed it), and `CollectibleDrawn` for each collectible. The program
+checked what drew the pull on chain before emitting it. Events stay in
+Solana's transaction history for good, so any pull can be checked at any time
+against an RPC that serves history (archive providers do, back to the
+network's start). The slot hashes themselves are kept by the chain for only
+the last 512 slots, which is why `slotHashes` is optional.
 
 **What `valid` means.** `valid` is true only when the randomness is proven
 here and no check that ran failed.
@@ -552,12 +551,6 @@ here and no check that ran failed.
   the payment fixed (`beaconRoundOf`, from when it was paid and the pool's
   timeout then, both in `PullDrawnBeacon`). Both hold for good, so it can be
   proven years later.
-- For a fallback draw, its slot is at or past the request's fallback slot and
-  its hash is the SlotHashes sysvar's. That needs the open request account
-  (`request`) and the sysvar's bytes (`slotHashes`) read while they still
-  hold the slot (about three and a half minutes). Without them a fallback
-  draw is `valid: false` with both checks `"unchecked"`, meaning it was not
-  proven here, though the program checked it on chain.
 
 Given the data, three more checks run.
 
@@ -670,7 +663,7 @@ applies to every one of these instructions, is judged by the chain's clock
 
 | Chore | What it does |
 |---|---|
-| `getLateDrawInstructions` | Draws the oldest pull once it can no longer be proven, and its sender gets the tip the pull set aside for it. No player depends on the pool's bot. The pull is drawn from the round of drand's beacon fixed when it was paid (the first due once its timeout is over, `beaconRoundOf`), whose signature the builder reads from the network's public endpoints, checks, and hands to the program, which verifies it (`fulfill_beacon`). A round has one signature, published for good, so the draw is the same whoever sends it and whenever. It returns `null` until the round is out, and throws `BEACON_UNAVAILABLE` when no endpoint gives it. `beaconSignature` puts your own reader in place of `fetchBeaconSignature`. From an hour after the timeout (or after a freeze that outlasted it), or from its fallback slot for a pull paid within a day of a cluster restart (`beaconDraws`), it draws by a slot hash instead (`fulfill_fallback`). |
+| `getLateDrawInstructions` | Draws the oldest pull once it can no longer be proven, and its sender gets the tip the pull set aside for it. No player depends on the pool's bot. The pull is drawn from the round of drand's beacon fixed when it was paid (the first due once its timeout is over, `beaconRoundOf`), whose signature the builder reads from the network's public endpoints, checks, and hands to the program, which verifies it (`fulfill_beacon`). A round has one signature, published for good, so the draw is the same whoever sends it and whenever. It returns `null` until the round is out, and throws `BEACON_UNAVAILABLE` when no endpoint gives it: nothing else draws the pull, so it waits, and is drawn the same once one does. `beaconSignature` puts your own reader in place of `fetchBeaconSignature`. |
 | `getSettleInstructions` | Settles a drawn pull, so its collectibles become the player's and its depositors are paid. One instruction list per transaction, packed for the version sent at. A depositor whose USDC account is missing gets one (made by the program). One whose account cannot take a payment (frozen, or another owner's) has its earnings kept in its Owed account, so a settlement is never blocked and the settler pays only its fee. |
 | `getRefundPullInstructions` | Pays a drawn pull's player back what it paid in and was not charged, into a USDC account of the player's that can take it (`null` for anyone but the player while it has none). When the player sends it and its account cannot receive, it opens a new one, at a fresh keypair or at `newPlayerUsdc` when given (a vault's ephemeral signer). The pull closes once it is settled and paid back. |
 | `getFinishWithdrawInstructions` | Completes a withdrawal (a collectible in the draw always leaves this way), once no draw is pending. |
@@ -824,7 +817,7 @@ left out (a `switch` on `VGachaErrorCode` with a `never` default).
 | `MISSING_ACCOUNT` | An account the program needs is not on chain. |
 | `USDC_ACCOUNT_UNUSABLE` | Your USDC account cannot take or make a payment (frozen, or another owner's). Pass `usdcAccount` to `getClaimOwedInstructions`, or `playerUsdc` to `getPullInstructions`. Claims and withdrawals of many collectibles refuse to build until it can. |
 | `POOL_MOVED` | The pool changed between the reads a draw was planned from (a collectible came or went), so build it again. |
-| `BEACON_UNAVAILABLE` | The beacon's round that draws a pull is out, and no endpoint gave its signature (the message says how each failed). Try again in a moment. |
+| `BEACON_UNAVAILABLE` | The beacon's round that draws a pull is due, and no endpoint gave its signature (the message says how each failed). Try again in a moment. |
 | `TIMEOUT` | A wait ran out (`send`'s `timeoutMs`, on either confirmation path, or `waitForDraw`'s). The transaction may still land, so look it up or send the same instructions again. |
 | `TRANSACTION_EXPIRED` | The blockhash expired, a node past the expiry has no record of the transaction, and no attempt was left, so nothing was charged. Send the same instructions again, and never build a new pull for it. |
 | `ABORTED` | `abortSignal` stopped a send (`context.signature` is set when it had gone out, and it may still land). |
@@ -834,7 +827,7 @@ left out (a `switch` on `VGachaErrorCode` with a `never` default).
 | `HISTORY_TOO_LONG` | More transactions mention a pull than the history read reaches, and its payment is past them. Pass its signatures, or raise `maxSignatures`. |
 
 Errors from the program itself (a failed transaction or simulation) carry
-its error code. `programErrorCode(e)` reads it, and `explainError(e)` puts
+its error code, one of those in [ERRORS.md](ERRORS.md). `programErrorCode(e)` reads it, and `explainError(e)` puts
 any error in words. `programErrorFrom(e, { logs })` gives `{ code, name,
 message }`, from the code or, when there is none, from the "Error Code:" line
 of the logs. `programErrorInfo` gives the same for a code or a name
@@ -919,9 +912,9 @@ describes, instead of opening a public issue.
 | Accounts and scans | `decodePoolAccount` (a `PoolAccountKind`), `decodePositionData`, `decodePlayerStateData`, `decodeAllowedCollectionData`, `discriminatorOf`, `GROWABLE_ACCOUNTS`, `growableSizeOf`, `ACCOUNT_OFFSETS`, `fetchProgramAccounts`, `fetchPoolAccounts`, `fetchPullRequestById`, `useProgramAccountsReader` (a `ProgramAccountsReader`; `AccountFilter`, `ScannedAccount`), `findShortAccounts`, `findProgramDataAddress`, `fetchDeploySlot`, `BPF_LOADER_UPGRADEABLE_ADDRESS` |
 | Pricing (pure) | `pullPrice` (null past a u64, where the program refuses the pull), `expectedValue`, `quoteOf`, `pullMarginBps`, `drawRiseBps`, `aheadDraws`, `expectedPullTotal`, `maxUnitPriceFor`, `feeOf`, `oddsOf`, `weightOf`, `listingOdds` (a `ListingOdds`, with a collectible's chance on a draw, its average wait and what it is paid on average, were it listed now), `positionEarnings` (what a position in the draw has earned, as the program pays it), `drawnEarnings` (a drawn collectible's, up to its own draw), `premiumWeightOf`, `expectedPremiumBps` (the premium a collectible at that price is paid on average over its whole stay, in basis points, not a yearly rate), `underPriceOdds` (its chance of a loss, how often it is paid less than its price by the time it is drawn), `isqrt`, `valueBounds` (a `ValueBounds`), `nextPriceCheck`, `restLine`, `isUnderRestLine`, `repriceHold`; constants `MIN_MARGIN_BPS`, `MAX_MARGIN_BPS` (equal to `MAX_DRAW_RISE_BPS`), `AHEAD_DRAWS`, `SIGNING_SECS`, `PRICE_CHECK_CYCLE_SECS`, `REST_BELOW_BPS`; types `PriceInputs`, `MarginInputs`, `WeightMoments`, `ValueFloors` |
 | Earnings kept | `getClaimOwedInstructions`, `findOwedPda`, `fetchMaybeOwed`, `tokenAccountUsable` |
-| Pulls | `getPullInstructions` (a `PullPlan`; `MAX_TIP`, `SIGNATURE_FEE_REFERENCE`, `MAX_UNIT_PRICE_FACTOR`), `signatureFeeOf`, `waitForDraw`, `fetchPullResult` (a `PullResult`; `PullHistoryOptions`), `isPullComplete`, `fetchOpenPulls`, `fetchUnsettledAssets` (collectibles drawn and not settled yet), `getSettleInstructions` (`{ transactions, skipped }`), `getRefundPullInstructions` (its `playerUsdc`), `getLateDrawInstructions` (a `LateDraw`, its `randomness` a `LateRandomness`), `decodePullRequestData` / `fetchMaybePullRequestAnyLayout` (a PullRequest at any layout the program reads) |
-| Verifying and drawing | `verifyPull` (a `PullCheck`, its `checks` each a `CheckResult`; `VerifyPullOptions`), `verifyPullDraw` (a `PullReplay`), `pullAlpha`, `slotHashBefore`, `fetchVrfKeyForPull`, `fetchVrfKeyChanges` (a `VrfKeyChange`), `vrfKeyAt`, `verifyProof`, `stringToPoint`, `hashCandidateToPoint`, `tryAndIncrement`, `seededBeta`, `beaconBeta`, `fallbackBeta`, `planDraws` (`PlannedDraw`, `DrawPricing`, `MAX_PAGES`), `drawPricing`, `drawState` (a `DrawState`), `drawStateAgrees`, `cloneDrawState`, `fallbackSeedFrom`, `oldestSlotHash`, `slotHashIn`, `getFulfillPullInstructions` (the bot's draw, the proof and the pages), `getFulfillLateInstructions` and `lateBeta` (a draw past the timeout) |
-| The beacon | `BEACON` (the network: its chain hash, public key, genesis, period and endpoints), `beaconRoundOf`, `beaconRoundTime`, `verifyBeacon`, `fetchBeaconSignature` (`BeaconOptions`), `beaconDraws`, `canBeProven`, `fallbackOpensAt`, `BEACON_GRACE_SECS`, `RESTART_SETTLE_SLOTS` |
+| Pulls | `getPullInstructions` (a `PullPlan`; `MAX_TIP`, `SIGNATURE_FEE_REFERENCE`, `MAX_UNIT_PRICE_FACTOR`), `signatureFeeOf`, `waitForDraw`, `fetchPullResult` (a `PullResult`; `PullHistoryOptions`), `isPullComplete`, `fetchOpenPulls`, `fetchUnsettledAssets` (collectibles drawn and not settled yet), `getSettleInstructions` (`{ transactions, skipped }`), `getRefundPullInstructions` (its `playerUsdc`), `getLateDrawInstructions` (a `LateDraw`), `decodePullRequestData` / `fetchMaybePullRequestAnyLayout` (a PullRequest at any layout the program reads) |
+| Verifying and drawing | `verifyPull` (a `PullCheck`, its `checks` each a `CheckResult`; `VerifyPullOptions`), `verifyPullDraw` (a `PullReplay`), `pullAlpha`, `slotHashBefore`, `fetchVrfKeyForPull`, `fetchVrfKeyChanges` (a `VrfKeyChange`), `vrfKeyAt`, `verifyProof`, `stringToPoint`, `hashCandidateToPoint`, `tryAndIncrement`, `seededBeta`, `beaconBeta`, `planDraws` (`PlannedDraw`, `DrawPricing`, `MAX_PAGES`), `drawPricing`, `drawState` (a `DrawState`), `drawStateAgrees`, `cloneDrawState`, `oldestSlotHash`, `slotHashIn`, `getFulfillPullInstructions` (the bot's draw, the proof and the pages), `getFulfillBeaconInstructions` (a draw past the timeout, the round's signature and the pages) |
+| The beacon | `BEACON` (the network: its chain hash, public key, genesis, period and endpoints), `beaconRoundOf`, `beaconRoundTime`, `verifyBeacon`, `fetchBeaconSignature` (`BeaconOptions`), `canBeProven` |
 | Collectibles | `getDepositInstructions`, `getDepositManyInstructions`, `getWithdrawInstructions`, `getWithdrawManyInstructions`, `getClaimInstructions`, `getClaimManyInstructions` (the many-builders take `feePayer`; `SkippedCollectible`), `getRelistInstructions`, `getRestInstructions`, `fetchPositions`, `fetchPositionsByOwner`, `fetchCollectibleState` (a `CollectibleState`) |
 | Keepers | `getTakeRentSurplusInstructions`, `getFinishWithdrawInstructions`, `getStrandLeavingInstructions`, `getReloadParkedInstructions`, `getStrandParkedInstructions`, `strandDue`, `getRefundPullInstructions`, `getSweepFeesInstructions`, `getReclaimRentInstructions`, `findBlockedCollectibles`, `getEvictBlockedInstructions`, `getRestInstructions` |
 | Price authority and the pool's keeper | `planPages` (a `PageSpot`, where a first value puts a collectible, with a new page opened when all are full), `getSetValueInstructions`, `keeperFloor`, `refillFloor`, `KEEPER_CUSHION`, `getRefillKeeperInstructions`, `fetchRentFund` (a `RentFundState`), `rentSurplusCap`, `RENT_FUND_RESERVE_PAGES` |
@@ -937,10 +930,10 @@ describes, instead of opening a public issue.
 | Transaction versions and sizes | `createVGachaTransactionMessage` (`MessageLimits`), `transactionVersionFor` (`WalletSigningFeature`), `withVersionFallback`, `isUserRejection`, `fitsInOneTransaction`, `transactionSizeOf`, `transactionSizeLimitOf`, `packInstructionGroups` (`PackShape`), `estimateComputeUnits`, `estimateInstructionTrace`, `estimateLogBytes`, `CostedInstruction` (its `cost`, an `InstructionCost`; `SETTLE_COST`), `accountsLockedBy`; `TransactionVersionChoice`, `TransactionShape` (`{ version, addressLookupTables, reserve }`, the many-builders take it), `TransactionReserve`, `WALLET_RESERVE`, `SQUADS_VAULT_RESERVE`; `DEFAULT_TRANSACTION_VERSION`, `MAX_COMPUTE_UNITS`, `MAX_LOADED_DATA`, `MAX_TRANSACTION_ACCOUNTS`, `MAX_INSTRUCTION_TRACE`, `MAX_LOG_BYTES`, `PACK_COMPUTE_BUDGET` |
 | RPC transport | `createMonotonicTransport` (a `MonotonicTransport`; `SlotFloor`), `raiseSlotFloor`, `isUnreachable`, `classifyRpcError` (an `RpcFailure`) |
 | Errors | `VGachaError` (its `code` is a `VGachaErrorCode`, one of `VGACHA_ERROR_CODES`), `isVGachaError`, `programErrorCode`, `explainError` (both take `ProgramErrorOptions`, which is `{ transactionMessage, programAddress }`), `explainErrorCode`, `isNetworkError`, `programErrorFrom`, `programErrorFromLogs`, `programErrorInfo` (a `ProgramErrorInfo`), `asTransactionFailure` |
-| Constants | `VGACHA_PROGRAM_ADDRESS` (the deployed program), `PositionStatus`, `RequestStatus`, `CollectibleKind`, `MAX_PULLS`, `MAX_CLAIM_BATCH`, `MAX_FULFILL_TIMEOUT_SECS`, `QUEUE_GRACE_SECS`, `EXIT_PRIORITY_SECS`, `STRAND_AFTER_SECS`, `FREEZE_SECS`, `FREEZE_OPEN_SECS`, `REPRICE_GRACE_SECS`, `REPRICE_HOLD_SECS`, `REPRICE_COOLDOWN_SECS`, `VALUE_BAND_SECS`, `VALUE_BAND_FACTOR`, `WEIGHT_SCALE`, `ACC_SCALE`, `PREMIUM_WEIGHT_CAP_VALUE`, `BPS`, `USDC_DECIMALS`, `MPL_CORE_PROGRAM_ADDRESS`, `TOKEN_METADATA_PROGRAM_ADDRESS`, `TOKEN_AUTH_RULES_PROGRAM_ADDRESS`, `SYSVAR_INSTRUCTIONS_ADDRESS`, `SYSVAR_CLOCK_ADDRESS`, `SYSVAR_RENT_ADDRESS`, `SYSVAR_SLOT_HASHES_ADDRESS`, `SYSVAR_LAST_RESTART_SLOT_ADDRESS` |
+| Constants | `VGACHA_PROGRAM_ADDRESS` (the deployed program), `PositionStatus`, `RequestStatus`, `CollectibleKind`, `MAX_PULLS`, `MAX_CLAIM_BATCH`, `MAX_FULFILL_TIMEOUT_SECS`, `QUEUE_GRACE_SECS`, `EXIT_PRIORITY_SECS`, `STRAND_AFTER_SECS`, `FREEZE_SECS`, `FREEZE_OPEN_SECS`, `REPRICE_GRACE_SECS`, `REPRICE_HOLD_SECS`, `REPRICE_COOLDOWN_SECS`, `VALUE_BAND_SECS`, `VALUE_BAND_FACTOR`, `WEIGHT_SCALE`, `ACC_SCALE`, `PREMIUM_WEIGHT_CAP_VALUE`, `BPS`, `USDC_DECIMALS`, `MPL_CORE_PROGRAM_ADDRESS`, `TOKEN_METADATA_PROGRAM_ADDRESS`, `TOKEN_AUTH_RULES_PROGRAM_ADDRESS`, `SYSVAR_INSTRUCTIONS_ADDRESS`, `SYSVAR_CLOCK_ADDRESS`, `SYSVAR_RENT_ADDRESS`, `SYSVAR_SLOT_HASHES_ADDRESS` |
 | Generated | `getXInstruction(Async)`, `fetchX`, `findXPda`, `getXSize` (an account's size, `getPageSize` and `getRootSize` included), `getXEncoder` / `getXDecoder`, `X_DISCRIMINATOR`, `getXEventDecoder`, `VGACHA_ERROR__*`, `vgachaProgram()` (a Kit client plugin) |
 | `/prover` | `prove`, `vrfPublicKey` |
-| `/governance` | `fetchPendingChanges` (a `PendingChange`), `describeChange` (a `ChangeAction`), `fetchReleases` (a `ReleaseView`), `releaseView`, `findReleasePda`, `fetchUpgradeAuthority`, `fetchVerification` (a `Verification`; `VERIFY_API_URL`), `decodeMultisig`, `decodeProposal`, `decodeVaultTransaction` (its `addressTableLookups`; an instruction naming accounts from them is described as `opaque`, a loader Close as `close`, both `undocumented`), `decodeConfigTransaction`, `findMultisigVaultPda`, `binaryHash`, `extensionNeeded`, `getExtendProgramInstruction`, `MIN_EXTEND_BYTES`, `getUpgradeProposalInstructions`, `getVaultProposalInstructions`, `SQUADS_INSTRUCTION_DISCRIMINATORS`, `getGuardianActionInstructions` (a `GuardianAction`), `SQUADS_V4_PROGRAM_ADDRESS`, `BPF_LOADER_UPGRADEABLE_ADDRESS` |
+| `/governance` | `fetchPendingChanges` (a `PendingChange`), `describeChange` (a `ChangeAction`), `fetchReleases` (a `ReleaseView`), `releaseView`, `findReleasePda`, `fetchUpgradeAuthority`, `fetchVerification` (a `Verification`; `VERIFY_API_URL`), `decodeMultisig`, `decodeProposal`, `decodeVaultTransaction` (its `addressTableLookups`; an instruction naming accounts from them is described as `opaque`, a program closed as `close`, both `undocumented`; a loader buffer closed as `close_buffer`), `decodeConfigTransaction`, `findMultisigVaultPda`, `binaryHash`, `extensionNeeded`, `getExtendProgramInstruction`, `MIN_EXTEND_BYTES`, `getUpgradeProposalInstructions`, `getVaultProposalInstructions`, `SQUADS_INSTRUCTION_DISCRIMINATORS`, `getGuardianActionInstructions` (a `GuardianAction`), `SQUADS_V4_PROGRAM_ADDRESS`, `BPF_LOADER_UPGRADEABLE_ADDRESS` |
 
 Every function has its documentation in its type declarations.
 

@@ -1,7 +1,6 @@
 //! The pool's rules, worked out here independently of the program. Statuses,
 //! earnings, fees, the resting line, the day's price band, the rent fund's
-//! reserve, the keeper's floor, where a draw lands and when a pull's fallback
-//! may draw it.
+//! reserve, the keeper's floor, where a draw lands and how a pull may be drawn.
 
 use super::*;
 
@@ -125,20 +124,7 @@ pub fn beacon_round(requested_at: i64, timeout: i64) -> u64 {
 
 /// How a pull may be drawn at a moment, by the model.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Drawable { pub proof: bool, pub beacon: bool, pub fallback: bool }
-
-/// Whether the fallback has a seed, at slot `now`, for a pull whose fallback slot is
-/// `first`: `now` is past it and SlotHashes holds a hash at or after the
-/// current window's start. Windows are as long as the pull saw SlotHashes
-/// when paid (`window`), or as it holds now if fewer, min(len, max(window, 1)),
-/// the program's rule.
-pub fn fallback_has_seed(first: u64, now: u64, window: u64) -> bool {
-    now > first && {
-        let w = slot_hashes_len().min(window.max(1));
-        let start = first + (now - 1 - first) / w * w;
-        slot_hashes_at(now).iter().any(|(s, _)| *s >= start)
-    }
-}
+pub struct Drawable { pub proof: bool, pub beacon: bool }
 
 impl World {
     /// The collectible a 64-byte seed draws first, as the program's draw_request
@@ -162,21 +148,21 @@ impl World {
     }
 
     /// How pull `req` may be drawn now. By its proof until its beacon round is
-    /// due, its paying slot's hash still held. After it, by the beacon, and by the
-    /// fallback an hour after its timeout, or after a freeze that ended later. A pull a cluster restart came less than a day of slots before, or
-    /// after, skips the beacon and that hour.
+    /// due, its paying slot's hash still held. After it, by the beacon alone, for good.
     pub fn drawable(&self, req: &PullRequest) -> Drawable {
         let clock = self.svm.get_sysvar::<Clock>();
-        let (timeout, frozen_until) = (self.config().fulfill_timeout_secs, self.config().frozen_until);
-        let restart = self.svm.get_sysvar::<LastRestartSlot>().last_restart_slot;
-        let settled = restart == 0 || req.requested_slot >= restart + 432_000;
-        let waiting = clock.slot < req.fallback_slot && clock.unix_timestamp < round_due(beacon_round(req.requested_at, timeout));
-        let open = clock.unix_timestamp >= frozen_until.max(req.requested_at + timeout) + 3_600;
+        let timeout = self.config().fulfill_timeout_secs;
+        let waiting = clock.slot < req.proof_until_slot && clock.unix_timestamp < round_due(beacon_round(req.requested_at, timeout));
         Drawable {
             proof: waiting && slot_hashes_at(clock.slot).get(&req.requested_slot).is_some(),
-            beacon: !waiting && settled,
-            fallback: (open || !settled) && fallback_has_seed(req.fallback_slot, clock.slot, req.fallback_window),
+            beacon: !waiting,
         }
+    }
+
+    /// Whether the cluster restarted less than a day of 200 ms slots ago, when no pull may be paid.
+    pub fn restarted_recently(&self) -> bool {
+        let restart = self.svm.get_sysvar::<LastRestartSlot>().last_restart_slot;
+        restart != 0 && self.svm.get_sysvar::<Clock>().slot < restart + 432_000
     }
 
     /// The signature that draws pull `req` by the beacon.

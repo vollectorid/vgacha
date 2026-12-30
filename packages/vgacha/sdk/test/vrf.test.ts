@@ -1,6 +1,6 @@
 // The SDK's ECVRF verifier, held to the program's. RFC 9381's vectors, tampered proofs, strict point decoding, and the seeds derived from a draw.
 import { describe, expect, it } from "vitest";
-import { fallbackBeta, hashCandidateToPoint, seededBeta, stringToPoint, tryAndIncrement, verifyProof } from "../src/index.js";
+import { hashCandidateToPoint, seededBeta, stringToPoint, tryAndIncrement, verifyProof } from "../src/index.js";
 import { fixture, hex, unhex } from "./helpers.js";
 
 const { rfc, seeds } = fixture("vrf.json");
@@ -80,12 +80,11 @@ describe("verifying a VRF proof", () => {
 });
 
 describe("the seeds of a draw", () => {
-  it("derives the program's seeds from a proof and from a fallback slot hash", () => {
+  it("derives the program's seed from a proof and its slot's hash", () => {
     for (const s of seeds) {
       const beta = verifyProof(unhex(s.publicKey), unhex(s.alpha), unhex(s.proof))!;
       expect(hex(beta)).toBe(s.beta);
       expect(hex(seededBeta(beta, BigInt(s.slot), unhex(s.slotHash)))).toBe(s.seeded);
-      expect(hex(fallbackBeta(unhex(s.alpha), BigInt(s.slot), unhex(s.slotHash)))).toBe(s.fallback);
     }
   });
 });

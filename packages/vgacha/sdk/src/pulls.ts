@@ -44,8 +44,6 @@ export type PullResult = {
   seedSlot: { slot: bigint; hash: Uint8Array } | null;
   /** For a draw by the beacon, its round and the round's signature, with when the pull was paid by the chain's clock and the pool's timeout then, which fix that round. */
   beacon: { round: bigint; signature: Uint8Array; requestedAt: bigint; fulfillTimeoutSecs: bigint } | null;
-  /** For a fallback draw, the slot hash that seeded it. */
-  fallback: { slot: bigint; hash: Uint8Array } | null;
   /** Collectibles drawn, in order. */
   collectibles: Address[];
   /** Signatures of the payment and the draw, and the slots they landed in. */
@@ -58,12 +56,12 @@ export type PullResult = {
 /**
  * Whether a pull's result is all there, meaning it is drawn, every
  * collectible is named, and the randomness is read (a proof and its seed's
- * slot hash, a beacon round's signature, or a fallback's slot hash). A result
+ * slot hash, or a beacon round's signature). A result
  * filled from the open request account while the history lags is drawn but
  * not complete, since it has no proof yet.
  */
 export function isPullComplete(r: PullResult): boolean {
-  return r.status === "drawn" && r.collectibles.length === r.count && r.collectibles.every(Boolean) && ((r.proof !== null && r.seedSlot !== null) || r.beacon !== null || r.fallback !== null);
+  return r.status === "drawn" && r.collectibles.length === r.count && r.collectibles.every(Boolean) && ((r.proof !== null && r.seedSlot !== null) || r.beacon !== null);
 }
 
 /** Options of fetchPullResult. */
@@ -160,15 +158,14 @@ function fromEvents(txs: ReadTransaction[], request: Address, programAddress: Ad
       if (e.name === "PullRequested" && e.data.request === request && !result) {
         result = {
           request, id: e.data.id, player: e.data.player, count: e.data.count, requested: e.data.count, unitPrice: e.data.unitPrice, prices: [],
-          charged: null, refund: null, alpha: new Uint8Array(e.data.alpha), status: "awaiting", proof: null, seedSlot: null, beacon: null, fallback: null,
+          charged: null, refund: null, alpha: new Uint8Array(e.data.alpha), status: "awaiting", proof: null, seedSlot: null, beacon: null,
           collectibles: [], paidIn: t.signature, drawnIn: null, paidSlot: t.slot, drawnSlot: null,
         };
       }
       if (!result || !("id" in e.data) || e.data.id !== result.id) continue;
       if (e.name === "PullDrawn") result.proof = new Uint8Array(e.data.proof);
       if (e.name === "PullDrawnBeacon") result.beacon = { round: e.data.round, signature: new Uint8Array(e.data.signature), requestedAt: e.data.requestedAt, fulfillTimeoutSecs: e.data.fulfillTimeoutSecs };
-      if (e.name === "PullDrawnFallback") result.fallback = { slot: e.data.slot, hash: new Uint8Array(e.data.slotHash) };
-      if (e.name === "PullDrawn" || e.name === "PullDrawnBeacon" || e.name === "PullDrawnFallback") { result.status = "drawn"; result.drawnIn = t.signature; result.drawnSlot = t.slot; }
+      if (e.name === "PullDrawn" || e.name === "PullDrawnBeacon") { result.status = "drawn"; result.drawnIn = t.signature; result.drawnSlot = t.slot; }
       if (e.name === "PullSeeded") result.seedSlot = { slot: e.data.slot, hash: new Uint8Array(e.data.slotHash) };
       if (e.name === "CollectibleDrawn") { result.collectibles[e.data.index] = e.data.asset; result.prices[e.data.index] = e.data.price; }
       // Draws made (fewer when the price rose past the maximum), total charged, refund.
@@ -202,10 +199,10 @@ function refusedForGood(e: unknown): boolean {
 
 /**
  * Wait until a pull is drawn and resolve with its complete result, with its
- * proof, its beacon round's signature or its fallback slot hash
- * (isPullComplete). The VRF proof normally arrives within seconds, and past the
- * timeout anyone may draw it by the beacon (getLateDrawInstructions). While the account shows it drawn and the history
- * lags, the history is read again every `intervalMs`. Throws TIMEOUT after
+ * proof or its beacon round's signature (isPullComplete). The VRF proof
+ * normally arrives within seconds, and past the timeout anyone may draw it by
+ * the beacon (getLateDrawInstructions). While the account shows it drawn and the
+ * history lags, the history is read again every `intervalMs`. Throws TIMEOUT after
  * `timeoutMs` (its `context.pull` is the result read so far, if any). A read
  * the RPC answers with an HTTP 4xx other than 429 fails it at once, as does
  * an error of the SDK's own (a VGachaError). Any other failed read is tried

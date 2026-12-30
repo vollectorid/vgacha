@@ -97,8 +97,8 @@ pub enum VGachaError {
     BelowEntryMinimum,
     #[msg("Withdrawals are going through first, and pulls resume in a moment")]
     ExitsFirst,
-    #[msg("Too soon. This pull waits for its proof until its timeout, then for its beacon round, and the fallback opens an hour after the timeout")]
-    FallbackNotReady,
+    #[msg("Too soon. This pull waits for its proof until its timeout, and then its beacon round draws it")]
+    BeaconNotDue,
     #[msg("A release needs its version, commit and notes (280 bytes at most), and a buffer of the upgrade authority whose code hashes to the hash given")]
     BadRelease,
     #[msg("This pull's own slot hash is not in SlotHashes yet, or has left it, and the pull is drawn without a proof")]
@@ -167,6 +167,6 @@ pub enum VGachaError {
     TotalsMismatch,
     #[msg("Not the beacon's signature of the round that draws this pull")]
     BadBeacon,
-    #[msg("The cluster restarted too close to this pull for the beacon, so the fallback draws it")]
-    BeaconUnsettled,
+    #[msg("Solana restarted not long ago. Pulls open again within about two days, once its clock has had time to catch up")]
+    RestartedRecently,
 }

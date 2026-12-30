@@ -17,7 +17,7 @@ const settler = { address: address("J2fbT7MRWNeSfef92MHFXfdUcmNsmsuAJwUVU3yPF2A8
 /** A pull of one drawn collectible, its depositor's USDC account in `depositorUsdc`'s state. */
 async function pullOfOne(depositorUsdc: "live" | "missing" | "frozen" | "handed") {
   const accounts = await poolWith({});
-  accounts.set(request, { owner: VGACHA_PROGRAM_ADDRESS, data: pullBytes(player, [collectible], { id: 3n, nonce: 1n, fallbackWindow: 512n }) });
+  accounts.set(request, { owner: VGACHA_PROGRAM_ADDRESS, data: pullBytes(player, [collectible], { id: 3n, nonce: 1n }) });
   accounts.set((await findPositionPda({ asset: collectible }))[0], { owner: VGACHA_PROGRAM_ADDRESS, data: positionBytes({ depositor, asset: collectible, collection: USDC, value: 1n }) });
   if (depositorUsdc !== "missing") {
     accounts.set(await tokenAccountOf(depositor, USDC), tokenAccount(USDC, depositorUsdc === "handed" ? player : depositor, { frozen: depositorUsdc === "frozen" }));

@@ -19,7 +19,6 @@ export * from "./endRepriceWindow.js";
 export * from "./evictBlocked.js";
 export * from "./finishWithdraw.js";
 export * from "./fulfillBeacon.js";
-export * from "./fulfillFallback.js";
 export * from "./fulfillPull.js";
 export * from "./growAccount.js";
 export * from "./guardianFreeze.js";

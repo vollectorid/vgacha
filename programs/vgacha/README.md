@@ -212,24 +212,27 @@ knows before it is out and anyone can read for good after.
   With no gap between them, a missed proof does not use up the time of the
   pulls queued behind it.
 
-**If the beacon itself is down**, an hour after the timeout, or after a freeze
-that outlasted it (`BEACON_GRACE_SECS`), anyone can draw the pull from a slot hash
-(`fulfill_fallback`), so no pull waits on drand for good. That is also how a
-pull paid within a day or so (`RESTART_SETTLE_SLOTS`) of a cluster restart is
-drawn, or one waiting when the cluster restarted: after a halt the chain's
-clock runs behind the world's, and the pull's round could be out before the
-pull is paid.
+**Nothing else can draw it.** While the beacon is down the pull waits, and the
+queue behind it, until drand publishes its round: a network that falls behind
+still publishes every round it missed. A second source of randomness would
+give whoever waits a second draw to choose from.
+
+**A pull's round has to be still to come when it is paid.** After a halt the
+chain's clock runs behind the world's, and a round due by it could be out
+already. So for `RESTART_SETTLE_SLOTS` (432,000 slots, a day or two) after a
+cluster restart no pull may be paid (`RestartedRecently`). The pulls that were
+waiting are drawn as always.
 
 Every proof and seed is emitted (`PullDrawn`, `PullSeeded`,
-`PullDrawnBeacon`, `PullDrawnFallback`), so anyone can replay any draw. The SDK's `verifyPull`
+`PullDrawnBeacon`), so anyone can replay any draw. The SDK's `verifyPull`
 does it.
 
 **Where the record lives.** The input is in the payment transaction's
 `PullRequested`, and the proof and the slot hash are in the draw
 transaction's `PullDrawn` and `PullSeeded` (or, without a proof, the round
-and its signature in `PullDrawnBeacon`, or `PullDrawnFallback`). The
-program checked both against the chain before emitting them, and a draw
-that did not match would have failed. They are kept as events rather than
+and its signature in `PullDrawnBeacon`). The program
+checked both against the chain before emitting them, and a draw that did
+not match would have failed. They are kept as events rather than
 in an account. Events cost the player no rent, nobody can change them once
 the block is final, and they stay in Solana's transaction history, which
 archive RPCs serve back to the network's start. The pull's own account holds
@@ -248,11 +251,9 @@ what is left. Here is the precise rule (`draw_request` in `src/lib.rs`):
   slot_hash || 0x01)` (`seeded_beta`), with `beta` the VRF output,
   `SEED_DOMAIN` the bytes `vgacha-seed-v1`, `slot` the payment's
   slot as 8 bytes little-endian and `slot_hash` that slot's hash. Without a
-  proof, the same shape from the request's input in place of `beta`: for the
-  beacon under the domain `vgacha-beacon-v1`, with the round and its
-  signature (`beacon_beta`), and for the fallback under
-  `vgacha-fallback-v1`, with the fallback slot and its hash
-  (`fallback_beta`).
+  proof, the same shape from the request's input in place of `beta`, under the
+  domain `vgacha-beacon-v1`, with the beacon's round and its signature
+  (`beacon_beta`).
 - Draw `i` (0 for the first collectible of the pull, up to 9) takes
   `h = sha256(seed || i)`, `i` as one byte, reads the first 16 bytes of `h`
   as an unsigned little-endian integer and takes it modulo `total_weight`,
@@ -277,7 +278,7 @@ what is left. Here is the precise rule (`draw_request` in `src/lib.rs`):
   (`ExitsFirst`).
 - **Relisted collectibles** go back in the draw the same way (`reload_parked`).
   Once one has waited 60 seconds, new pulls wait for it (`ParkedFirst`).
-- **Nothing outside the pool can stop a draw or a payout.** Fees stay in the
+- **No account outside the pool can stop a draw or a payout.** Fees stay in the
   vault until swept to the treasury (`sweep_fees`). Earnings that a depositor's
   USDC account cannot take (frozen, or handed to another owner) are kept in its
   `Owed` account for it to claim (`claim_owed`).
@@ -438,21 +439,26 @@ program and through a test program that calls VGacha by CPI.
   again. It cannot choose a draw, and a withheld proof holds every pull behind
   it for the full timeout, in public. The chain's clock runs about a second
   behind the world's, so in a pull's last second its holder could see both
-  draws, which is worth little more than withholding blind.
+  draws, which is worth little more than withholding blind. In a cluster
+  restart it could see both for as long as the halt lasted.
 - **The beacon is trusted for one thing**: that no group of drand's members
   large enough to sign a round (its threshold) works together to know it
   early. That only matters for pulls the bot did not prove in time.
+- **A pull the bot did not prove waits for drand**, however long it is down,
+  and with it the pulls behind it and what waits for no pull to be pending:
+  withdrawals, relists, evictions and prices of collectibles in the draw, and
+  a change of the VRF key. New pulls still join that queue until a withdrawal
+  or a relist has waited 60 seconds, so the guardian pauses them if both the
+  bot and drand stay down. Claims, and settling and refunding what is already
+  drawn, go on. Were the
+  network ever to stop for good, an upgrade would name another, after its 7
+  days in public.
 - **A long stall with no restart.** A halt the cluster recovers from by itself
   leaves the chain's clock behind the world's for as long as it lasted, with no
   mark the program can read. While it is behind by more than the timeout, a
   pull's round is already out when the pull is paid. Whoever pays then knows
   what the beacon would draw, which matters only if the bot also misses the
   proof. The guardian can pause pulls until the clock catches up.
-- **A fallback draw has no secret, and changes with time.** The leader of the
-  slot whose hash seeds it knows the result, and one nobody sends for a whole
-  window of slots draws from the next window's hash. This only affects pulls
-  neither the bot nor drand drew within an hour, and those paid near a
-  cluster restart. The bot sends it as soon as it can.
 - **A freeze holds everyone's exits for up to 10 days**, and a fix can run
   during it before anyone could withdraw.
 - **Issuers' powers.** A pNFT's issuer could change its rule set to refuse

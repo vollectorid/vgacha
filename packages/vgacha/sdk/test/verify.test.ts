@@ -21,7 +21,7 @@ const asset = address("9GHH1xoJMwhh3KwV9Tk63FqXX6ZzbrtSidUD7eyY7aBp");
 describe("verifying a pull", () => {
   const base = (): PullResult => ({
     request, id: 9n, player, count: 1, requested: 1, unitPrice: 5n, prices: [5n], charged: 5n, refund: 1n, alpha: unhex(seed.alpha), status: "drawn",
-    proof: unhex(seed.proof), seedSlot: { slot: BigInt(seed.slot), hash: unhex(seed.slotHash) }, beacon: null, fallback: null, collectibles: [asset],
+    proof: unhex(seed.proof), seedSlot: { slot: BigInt(seed.slot), hash: unhex(seed.slotHash) }, beacon: null, collectibles: [asset],
     paidIn: null, drawnIn: null, paidSlot: BigInt(seed.slot), drawnSlot: null,
   });
 
@@ -30,11 +30,6 @@ describe("verifying a pull", () => {
     const ok = verifyPull(pull, unhex(seed.publicKey));
     expect(ok.valid && ok.how === "proof" && hex(ok.seed!) === seed.seeded).toBe(true);
     expect(verifyPull(pull, unhex(seeds[1].publicKey)).valid).toBe(false);
-    // A fallback draw with nothing to check it against: its seed, but not proven.
-    const fb = verifyPull({ ...pull, proof: null, seedSlot: null, fallback: { slot: BigInt(seed.slot), hash: unhex(seed.slotHash) } }, new Uint8Array(32));
-    expect(fb.how === "fallback" && hex(fb.seed!) === seed.fallback).toBe(true);
-    expect(fb.valid).toBe(false);
-    expect(fb.checks).toMatchObject({ fallbackSlot: "unchecked", fallbackHash: "unchecked" });
   });
 
   it("recomputes the input as the program fixes it at payment", () => {
@@ -48,31 +43,19 @@ describe("verifying a pull", () => {
     // Checked against a pull: passes for its own input, fails for another's.
     const pull = { ...base(), requested: 2, alpha, proof: null, seedSlot: null };
     const hashes = slotHashes([1_001n, 999n], [new Uint8Array(32).fill(6), parent]).data; // slot 1,000 skipped, so its parent is 999
-    expect(verifyPull(pull, new Uint8Array(32), { slotHashes: hashes, request: { id: 9n, player, requestedCount: 2, requestedSlot: 1_000n, requestedAt: 0n, fallbackSlot: 0n, alpha } }).checks.alpha).toBe("passed");
-    expect(verifyPull({ ...pull, alpha: new Uint8Array(32) }, new Uint8Array(32), { slotHashes: hashes, request: { id: 9n, player, requestedCount: 2, requestedSlot: 1_000n, requestedAt: 0n, fallbackSlot: 0n, alpha: new Uint8Array(32) } }).checks.alpha).toBe("failed");
+    expect(verifyPull(pull, new Uint8Array(32), { slotHashes: hashes, request: { id: 9n, player, requestedCount: 2, requestedSlot: 1_000n, requestedAt: 0n, alpha } }).checks.alpha).toBe("passed");
+    expect(verifyPull({ ...pull, alpha: new Uint8Array(32) }, new Uint8Array(32), { slotHashes: hashes, request: { id: 9n, player, requestedCount: 2, requestedSlot: 1_000n, requestedAt: 0n, alpha: new Uint8Array(32) } }).checks.alpha).toBe("failed");
   });
 
   it("proves a proven draw, and fails it when its input is another pull's", () => {
     const ok = verifyPull(base(), unhex(seed.publicKey));
     expect(ok).toMatchObject({ valid: true, how: "proof", checks: { proof: "passed", alpha: "unchecked" } });
     // The request account names another input (a genuine proof of another pull, passed off as this one's).
-    const other = verifyPull(base(), unhex(seed.publicKey), { request: { id: 9n, player, requestedCount: 1, requestedSlot: BigInt(seed.slot), requestedAt: 0n, fallbackSlot: 0n, alpha: new Uint8Array(32).fill(1) } });
+    const other = verifyPull(base(), unhex(seed.publicKey), { request: { id: 9n, player, requestedCount: 1, requestedSlot: BigInt(seed.slot), requestedAt: 0n, alpha: new Uint8Array(32).fill(1) } });
     expect(other).toMatchObject({ valid: false, checks: { proof: "passed", alpha: "failed" } });
     // Its seed's slot is not the payment's.
-    const late = verifyPull(base(), unhex(seed.publicKey), { request: { id: 9n, player, requestedCount: 1, requestedSlot: BigInt(seed.slot) + 1n, requestedAt: 0n, fallbackSlot: 0n, alpha: unhex(seed.alpha) } });
+    const late = verifyPull(base(), unhex(seed.publicKey), { request: { id: 9n, player, requestedCount: 1, requestedSlot: BigInt(seed.slot) + 1n, requestedAt: 0n, alpha: unhex(seed.alpha) } });
     expect(late).toMatchObject({ valid: false, checks: { seedSlot: "failed" } });
-  });
-
-  it("proves a fallback draw only against the request's fallback slot and the sysvar's hash, and fails one that does not hold", () => {
-    const hash = new Uint8Array(32).fill(8);
-    const fb = { ...base(), proof: null, seedSlot: null, fallback: { slot: 500n, hash } };
-    const req = { id: 9n, player, requestedCount: 1, requestedSlot: 400n, requestedAt: 0n, fallbackSlot: 480n, alpha: unhex(seed.alpha) };
-    expect(verifyPull(fb, new Uint8Array(32))).toMatchObject({ valid: false, how: "fallback" }); // nothing to check it against
-    expect(verifyPull(fb, new Uint8Array(32), { request: req, slotHashes: slotHashes([501n, 500n], [new Uint8Array(32), hash]).data })).toMatchObject({ valid: true, checks: { fallbackSlot: "passed", fallbackHash: "passed" } });
-    // Before its fallback slot, so the program would have refused it.
-    expect(verifyPull(fb, new Uint8Array(32), { request: { ...req, fallbackSlot: 501n }, slotHashes: slotHashes([500n], [hash]).data })).toMatchObject({ valid: false, checks: { fallbackSlot: "failed" } });
-    // A hash that is not the slot's.
-    expect(verifyPull(fb, new Uint8Array(32), { request: req, slotHashes: slotHashes([500n], [new Uint8Array(32).fill(9)]).data })).toMatchObject({ valid: false, checks: { fallbackHash: "failed" } });
   });
 
   it("replays the collectibles from the seed on the pool's state before the draw", async () => {

@@ -12,7 +12,7 @@ import type { PullRequest } from "./generated/accounts/index.js";
 import { VGACHA_PROGRAM_ADDRESS } from "./generated/programs/index.js";
 import type { ProgramOptions } from "./pool.js";
 import type { PullResult } from "./pulls.js";
-import { beaconBeta, fallbackBeta, seededBeta, verifyProof } from "./vrf.js";
+import { beaconBeta, seededBeta, verifyProof } from "./vrf.js";
 
 /** The program's domain for a pull's VRF input (ALPHA_DOMAIN). */
 const ALPHA_DOMAIN = new TextEncoder().encode("vgacha-v3");
@@ -42,14 +42,10 @@ export type PullCheck = {
    * True only when the randomness is proven and nothing checked failed. A
    * proven draw needs the proof to verify for `pull.alpha` under the key. A
    * draw by the beacon needs the signature to be the network's for its round,
-   * and the round to be the one its payment fixed. A fallback draw needs its
-   * slot to be at or past the request's fallback slot and its hash to be the
-   * SlotHashes sysvar's (checking both needs `request` and `slotHashes`).
-   * Without them a fallback draw is not proven here, though the program
-   * checked it on chain. `checks` says what ran.
+   * and the round to be the one its payment fixed. `checks` says what ran.
    */
   valid: boolean;
-  how: "proof" | "beacon" | "fallback" | "none";
+  how: "proof" | "beacon" | "none";
   checks: {
     /** The VRF proof verifies for the pull's input under the key. */
     proof: CheckResult;
@@ -61,10 +57,6 @@ export type PullCheck = {
     beacon: CheckResult;
     /** A beacon draw's round is the one fixed when the pull was paid. */
     beaconRound: CheckResult;
-    /** A fallback draw's slot is at or past the request's fallback slot. */
-    fallbackSlot: CheckResult;
-    /** A fallback draw's slot hash is the sysvar's. */
-    fallbackHash: CheckResult;
     /** The collectibles listed are the ones the seed draws from the pool's state before the draw. */
     collectibles: CheckResult;
   };
@@ -76,8 +68,8 @@ export type PullCheck = {
 
 /** What verifyPull can check a pull against, besides the VRF key. */
 export type VerifyPullOptions = ProgramOptions & {
-  /** The pull's request account, read while it is open (fetchMaybePullRequestAnyLayout), for its input, slots and fallback slot. */
-  request?: Pick<PullRequest, "id" | "player" | "requestedCount" | "requestedSlot" | "requestedAt" | "fallbackSlot" | "alpha">;
+  /** The pull's request account, read while it is open (fetchMaybePullRequestAnyLayout), for its input and slots. */
+  request?: Pick<PullRequest, "id" | "player" | "requestedCount" | "requestedSlot" | "requestedAt" | "alpha">;
   /** The SlotHashes sysvar's bytes, read while they still hold the pull's slots (about three and a half minutes). */
   slotHashes?: Uint8Array;
 };
@@ -98,7 +90,7 @@ const combine = (...results: (boolean | null)[]): CheckResult => (results.includ
 /** `valid` and `reason` from what ran. */
 function concluded(how: PullCheck["how"], checks: PullCheck["checks"], seedSlotRead: boolean): Pick<PullCheck, "valid" | "reason"> {
   const failed = (Object.entries(checks) as [keyof PullCheck["checks"], CheckResult][]).filter(([, r]) => r === "failed").map(([k]) => k);
-  const needed: Record<PullCheck["how"], (keyof PullCheck["checks"])[]> = { proof: ["proof"], beacon: ["beacon", "beaconRound"], fallback: ["fallbackSlot", "fallbackHash"], none: [] };
+  const needed: Record<PullCheck["how"], (keyof PullCheck["checks"])[]> = { proof: ["proof"], beacon: ["beacon", "beaconRound"], none: [] };
   const proven = how !== "none" && needed[how].every((k) => checks[k] === "passed");
   const valid = proven && !failed.length;
   let reason: string;
@@ -107,10 +99,9 @@ function concluded(how: PullCheck["how"], checks: PullCheck["checks"], seedSlotR
   else if (how === "proof") {
     reason = `the proof verifies under this key${checks.alpha === "passed" ? ", for this pull's input" : " (its input not tied to this pull: pass request or slotHashes)"}`
       + (seedSlotRead ? "" : "; the seed's slot hash was not in the history read");
-  } else if (how === "beacon") {
+  } else {
     reason = `drawn past its timeout by drand's beacon, whose signature verifies for the round fixed when it was paid${checks.alpha === "passed" ? "" : " (its input not tied to this pull: pass request)"}`;
-  } else if (valid) reason = "drawn past its timeout by the fallback, from the slot hash the sysvar holds, at or past its fallback slot";
-  else reason = "drawn past its timeout by the fallback: not proven here (pass request and slotHashes while they hold its slots); the program checked it on chain";
+  }
   return { valid, reason };
 }
 
@@ -121,14 +112,13 @@ function concluded(how: PullCheck["how"], checks: PullCheck["checks"], seedSlotR
  * `vrfPublicKey` (the pool's key at draw time, from fetchVrfKeyForPull), and
  * its seed is the VRF output mixed with the hash of the slot it was paid in.
  * A draw by the beacon has its input mixed with the signature of the round
- * its payment fixed, which verifies under drand's public key for good. A
- * fallback draw's seed is its input mixed with the slot hash the program
- * read. With `request` and `slotHashes`, the input, the slots and the hashes
- * are checked too, and verifyPullDraw also replays the collectibles.
+ * its payment fixed, which verifies under drand's public key for good. With
+ * `request` and `slotHashes`, the input, the slots and the hashes are checked
+ * too, and verifyPullDraw also replays the collectibles.
  */
 export function verifyPull(pull: PullResult, vrfPublicKey: Uint8Array, options: VerifyPullOptions = {}): PullCheck {
   const { request, slotHashes, programAddress = VGACHA_PROGRAM_ADDRESS } = options;
-  const checks: PullCheck["checks"] = { proof: "unchecked", alpha: "unchecked", seedSlot: "unchecked", beacon: "unchecked", beaconRound: "unchecked", fallbackSlot: "unchecked", fallbackHash: "unchecked", collectibles: "unchecked" };
+  const checks: PullCheck["checks"] = { proof: "unchecked", alpha: "unchecked", seedSlot: "unchecked", beacon: "unchecked", beaconRound: "unchecked", collectibles: "unchecked" };
   // The input: the open account's, and recomputed where the paying slot's parent hash is still in the sysvar.
   const paidAt = request?.requestedSlot ?? pull.seedSlot?.slot ?? null;
   const parent = slotHashes && paidAt != null ? slotHashBefore(slotHashes, paidAt) : null;
@@ -147,12 +137,6 @@ export function verifyPull(pull: PullResult, vrfPublicKey: Uint8Array, options: 
     checks.beacon = combine(verifyBeacon(round, signature));
     checks.beaconRound = combine(round === beaconRoundOf(pull.beacon, pull.beacon), request ? requestedAt === request.requestedAt : null);
     seed = beaconBeta(pull.alpha, round, signature);
-  } else if (pull.fallback) {
-    how = "fallback";
-    checks.fallbackSlot = combine(request ? pull.fallback.slot >= request.fallbackSlot : null);
-    const inSysvar = slotHashes ? slotHashIn(slotHashes, pull.fallback.slot) : null;
-    checks.fallbackHash = combine(inSysvar ? equal(inSysvar, pull.fallback.hash) : null);
-    seed = fallbackBeta(pull.alpha, pull.fallback.slot, pull.fallback.hash);
   } else if (pull.proof) {
     how = "proof";
     beta = verifyProof(vrfPublicKey, pull.alpha, pull.proof);

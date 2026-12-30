@@ -1,10 +1,10 @@
 // Generate src/generated from the program's Anchor IDL with Codama: typed
 // instructions, accounts, PDAs, errors and events for @solana/kit; and copy
 // the IDL itself to idl/vgacha.json, published as the package's
-// `./idl.json` export.
+// `./idl.json` export. ERRORS.md lists the program's errors from it too.
 //
-//   npm run generate            write src/generated and idl/vgacha.json
-//   npm run generate -- --check fail if either is not what the IDL gives
+//   npm run generate            write src/generated, idl/vgacha.json and ERRORS.md
+//   npm run generate -- --check fail if any is not what the IDL gives
 //
 // The IDL is the one the program's build writes (programs/vgacha/idl),
 // so the SDK cannot drift from the program it is published with.
@@ -93,7 +93,7 @@ fs.writeFileSync(errorsFile, withNames);
 // what every pool transaction writes and competes for in the fee market.
 const CONTENDED = new Set(["config", "root", "page", "page0", "last_page", "vault", "rent_fund"]);
 // Instructions whose writable remaining accounts are the pool's pages (a draw's, a rent reclaim's).
-const PAGES_IN_REMAINING = new Set(["fulfill_pull", "fulfill_beacon", "fulfill_fallback", "reclaim_rent"]);
+const PAGES_IN_REMAINING = new Set(["fulfill_pull", "fulfill_beacon", "reclaim_rent"]);
 // What one call of each instruction takes at most, for packing: its compute
 // units, its entries in the runtime's instruction trace (64 a transaction,
 // itself and every instruction it calls) and the bytes it logs (the runtime
@@ -150,7 +150,6 @@ const COST = {
   // batch leaves under the ceiling covers the longer ones (PACK_COMPUTE_BUDGET).
   fulfill_pull: [238_000, 1, 1_450],
   fulfill_beacon: [300_000, 1, 1_400],
-  fulfill_fallback: [130_000, 1, 1_300],
   // Creating the depositor's USDC account and paying it.
   settle: [100_000, 9, 1_850],
   refund_pull: [40_000, 2, 510],
@@ -209,7 +208,28 @@ ${facts.join("\n")}
 };
 `);
 
+// The program's errors as a page to read, with their numbers as wallets and explorers show them.
+const errorsPage = path.join(pkg, "ERRORS.md");
+const errorsText = `<!-- Generated from the program's IDL by scripts/generate.mjs. Do not edit it: run npm run generate. -->
+# The program's errors
+
+What a transaction the VGacha program refused carries: its code, in decimal
+and as the logs and wallets show it (\`custom program error: 0x1770\`), the
+name \`programErrorFrom(e)\` gives, and what it means. \`explainError(e)\` words
+the ones a player, a depositor or a keeper meets for them. The codes the SDK
+raises itself, before anything is signed, are in the README, under Errors.
+
+| Code | In logs | Name | What it means |
+|---|---|---|---|
+${idl.errors.map((e) => `| ${e.code} | \`0x${e.code.toString(16)}\` | \`${e.name}\` | ${e.msg.replaceAll("|", "\\|")} |`).join("\n")}
+`;
+
 if (check) {
+  if (!fs.existsSync(errorsPage) || fs.readFileSync(errorsPage, "utf8") !== errorsText) {
+    fs.rmSync(out, { recursive: true, force: true });
+    console.error("ERRORS.md is out of date with the IDL: run npm run generate");
+    process.exit(1);
+  }
   if (!fs.existsSync(idlCopy) || fs.readFileSync(idlCopy, "utf8") !== idlText) {
     fs.rmSync(out, { recursive: true, force: true });
     console.error(`idl/vgacha.json differs from ${path.relative(pkg, idlPath)}: run npm run generate`);
@@ -225,9 +245,10 @@ if (check) {
     console.error(`src/generated is out of date with the IDL (${stale.length} files): run npm run generate`);
     process.exit(1);
   }
-  console.log("src/generated and idl/vgacha.json match the IDL");
+  console.log("src/generated, idl/vgacha.json and ERRORS.md match the IDL");
 } else {
   fs.mkdirSync(path.dirname(idlCopy), { recursive: true });
   fs.writeFileSync(idlCopy, idlText);
+  fs.writeFileSync(errorsPage, errorsText);
   console.log(`generated from ${path.relative(pkg, idlPath)}`);
 }

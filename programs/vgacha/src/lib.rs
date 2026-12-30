@@ -35,8 +35,8 @@
 //! change (nothing enters, leaves or is reweighted). A pull not proven in time is
 //! drawn from a round of drand's public beacon fixed when it was paid
 //! (`fulfill_beacon`, `beacon.rs`), whose signature is verified on chain and is the
-//! same whoever sends it and whenever. Should the beacon itself stop, a slot hash
-//! draws the pull an hour later (`fulfill_fallback`). It is never refunded.
+//! same whoever sends it and whenever. Nothing else draws a pull: while the beacon
+//! is down it waits for its round. It is never refunded.
 //!
 //! CAPACITY: collectibles live in pages of `page_slots` slots. The root holds a
 //! Fenwick tree of page weights and each page one of slot weights, so a draw is
@@ -1056,6 +1056,8 @@ pub mod vgacha {
         // its owner is taking out, and a stream of them never holds pulls back for long.
         let clock = Clock::get()?;
         let now = clock.unix_timestamp;
+        // Its beacon round must be still to come, whatever the chain's clock says.
+        require!(!restarted_recently(clock.slot, LastRestartSlot::get()?.last_restart_slot), VGachaError::RestartedRecently);
         require!(!exits_first(cfg, now), VGachaError::ExitsFirst);
         require!(!queue_first(cfg.parked_count, cfg.parked_since, now), VGachaError::ParkedFirst);
         // Reprices first: once the price authority's reprice window is past its
@@ -1121,9 +1123,8 @@ pub mod vgacha {
         req.nonce = nonce;
         req.auto_relist_max = auto_relist_max;
         req.requested_slot = clock.slot;
-        req.fallback_slot = clock.slot.checked_add(entries).ok_or(VGachaError::Overflow)?;
+        req.proof_until_slot = clock.slot.checked_add(entries).ok_or(VGachaError::Overflow)?;
         req.tip = tip;
-        req.fallback_window = entries;
         cfg.next_request_id += 1;
         cfg.pending_requests += 1;
         cfg.pending_collectibles += count as u32;
@@ -1168,8 +1169,7 @@ pub mod vgacha {
         let timeout = ctx.accounts.config.fulfill_timeout_secs;
         // Order is checked before the (costly) signature.
         require!(req.id == ctx.accounts.config.next_fulfill_id, VGachaError::OutOfOrder);
-        require!(!req.can_be_proven(timeout, &Clock::get()?), VGachaError::FallbackNotReady);
-        require!(beacon_draws(req.requested_slot, LastRestartSlot::get()?.last_restart_slot), VGachaError::BeaconUnsettled);
+        require!(!req.can_be_proven(timeout, &Clock::get()?), VGachaError::BeaconNotDue);
         let (requested_at, round) = (req.requested_at, beacon_round(req.requested_at, timeout));
         require!(beacon::verify(round, &signature), VGachaError::BadBeacon);
         let beta = beacon_beta(&req.alpha, round, &signature);
@@ -1179,32 +1179,6 @@ pub mod vgacha {
         // The sender earns the tip set aside at payment.
         pay_lamports_up_to(&a.request.to_account_info(), &a.submitter.to_account_info(), tip)?;
         emit!(PullDrawnBeacon { id, round, signature, requested_at, fulfill_timeout_secs: timeout });
-        Ok(())
-    }
-
-    /// Draw the oldest pending pull from a slot hash when the beacon cannot: from
-    /// BEACON_GRACE_SECS after its timeout (or after a freeze that outlasted it), or
-    /// from its fallback slot if it was paid just after a cluster restart (`beacon_draws`). Permissionless; the
-    /// sender earns the pull's `tip`. The hash is one per window of slots
-    /// (`fallback_seed`), unknown when the pull was paid.
-    pub fn fulfill_fallback<'info>(ctx: Context<'info, FulfillFallback<'info>>) -> Result<()> {
-        // Refused while the guardian freeze holds.
-        ctx.accounts.config.not_frozen(Clock::get()?.unix_timestamp)?;
-        let clock = Clock::get()?;
-        let req = &ctx.accounts.request;
-        let cfg = &ctx.accounts.config;
-        let beacon_draws = beacon_draws(req.requested_slot, LastRestartSlot::get()?.last_restart_slot);
-        let opens_at = fallback_opens_at(req.requested_at, cfg.fulfill_timeout_secs, cfg.frozen_until, beacon_draws);
-        require!(clock.unix_timestamp >= opens_at, VGachaError::FallbackNotReady);
-        // Seeded by a slot hash from the fallback slot on (proofs are accepted only before it).
-        let (slot, hash) = fallback_seed(&ctx.accounts.slot_hashes, req.fallback_slot, clock.slot, req.fallback_window)?;
-        let beta = fallback_beta(&req.alpha, slot, &hash);
-        let (id, tip) = (req.id, req.tip);
-        let a = &mut *ctx.accounts;
-        draw_request(&mut a.config, &mut a.request, &a.root, ctx.remaining_accounts, &beta)?;
-        // The sender earns the tip set aside at payment.
-        pay_lamports_up_to(&a.request.to_account_info(), &a.submitter.to_account_info(), tip)?;
-        emit!(PullDrawnFallback { id, slot, slot_hash: hash });
         Ok(())
     }
 
@@ -1378,7 +1352,7 @@ fn pay_slot_share<'info>(cfg: &Config, depositor: &AccountInfo<'info>, rent_fund
     )
 }
 
-/// Draw a pending pull from `beta` (a proof's, the beacon's or the fallback's seed): one
+/// Draw a pending pull from `beta` (a proof's seed or the beacon's): one
 /// domain-separated target per draw, down the root and page trees. No tokens
 /// move; the fee stays in the vault as `fees_owed`, so nothing outside the pool
 /// can block a draw.

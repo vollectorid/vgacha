@@ -2,7 +2,7 @@
   "address": "VGacha7NWJ7bmy5RN4F2UhW1sbUugBKjyftr6RbmaRc",
   "metadata": {
     "name": "vgacha",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "spec": "0.1.0",
     "description": "The program behind VGacha, a community gacha on Solana. List a collectible and it is paid from every pull, or pull for a chance at any collectible in the pool."
   },
@@ -4381,109 +4381,6 @@
       ]
     },
     {
-      "name": "fulfill_fallback",
-      "docs": [
-        "Draw the oldest pending pull from a slot hash when the beacon cannot: from",
-        "BEACON_GRACE_SECS after its timeout (or after a freeze that outlasted it), or",
-        "from its fallback slot if it was paid just after a cluster restart (`beacon_draws`). Permissionless; the",
-        "sender earns the pull's `tip`. The hash is one per window of slots",
-        "(`fallback_seed`), unknown when the pull was paid."
-      ],
-      "discriminator": [
-        113,
-        82,
-        131,
-        10,
-        3,
-        41,
-        199,
-        53
-      ],
-      "accounts": [
-        {
-          "name": "submitter",
-          "docs": [
-            "Anyone, once the fallback is open: receives the pull's tip."
-          ],
-          "writable": true,
-          "signer": true
-        },
-        {
-          "name": "config",
-          "docs": [
-            "The pool's config (PDA `[\"config\"]`), which names the root (has_one): holds the next",
-            "pull to draw, and its totals follow the draws."
-          ],
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "root",
-          "docs": [
-            "The draw's root, the one the config names: the drawn collectibles leave it. Every page",
-            "the draws land on follows, writable, in the remaining accounts."
-          ],
-          "writable": true,
-          "relations": [
-            "config"
-          ]
-        },
-        {
-          "name": "request",
-          "docs": [
-            "The oldest pending pull (PDA `[\"pull\", player, nonce]`): records the draws, the amount",
-            "charged and the refund, and pays the tip."
-          ],
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  112,
-                  117,
-                  108,
-                  108
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "request.player",
-                "account": "PullRequest"
-              },
-              {
-                "kind": "account",
-                "path": "request.nonce",
-                "account": "PullRequest"
-              }
-            ]
-          }
-        },
-        {
-          "name": "slot_hashes",
-          "docs": [
-            "The SlotHashes sysvar: the draw's seed is a slot hash from it."
-          ],
-          "address": "SysvarS1otHashes111111111111111111111111111"
-        }
-      ],
-      "args": []
-    },
-    {
       "name": "settle",
       "docs": [
         "Settle one drawn collectible. It becomes the player's and stays in custody. If",
@@ -6425,35 +6322,6 @@
     },
     {
       "docs": [
-        "A pull was drawn by the fallback. The hash of `slot` (the first slot of its",
-        "window that has one) seeded the draw, checkable against SlotHashes."
-      ],
-      "name": "PullDrawnFallback",
-      "type": {
-        "fields": [
-          {
-            "name": "id",
-            "type": "u64"
-          },
-          {
-            "name": "slot",
-            "type": "u64"
-          },
-          {
-            "name": "slot_hash",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          }
-        ],
-        "kind": "struct"
-      }
-    },
-    {
-      "docs": [
         "What a pull paid in and was not charged was sent back to its player."
       ],
       "name": "PullRefunded",
@@ -6645,11 +6513,10 @@
             "type": "u8"
           },
           {
-            "name": "fallback_slot",
+            "name": "proof_until_slot",
             "docs": [
-              "The slot its time to be proven ends at the latest (SlotHashes' length after",
-              "`requested_slot`, whose hash the proof needs), and the first whose hash may",
-              "seed the fallback."
+              "The slot its time to be proven ends at the latest: SlotHashes' length after",
+              "`requested_slot`, whose hash the proof needs."
             ],
             "type": "u64"
           },
@@ -6657,28 +6524,22 @@
             "name": "tip",
             "docs": [
               "Lamports set aside for whoever draws the pull without a proof",
-              "(`fulfill_beacon`, `fulfill_fallback`). If the proof comes, it returns to the player when the",
+              "(`fulfill_beacon`). If the proof comes, it returns to the player when the",
               "request closes."
-            ],
-            "type": "u64"
-          },
-          {
-            "name": "fallback_window",
-            "docs": [
-              "The fallback's window in slots: the SlotHashes length when paid (`fallback_seed_within`)."
             ],
             "type": "u64"
           },
           {
             "name": "reserved",
             "docs": [
-              "Reserved for future fields (zero), so a pull open across an upgrade keeps its",
-              "size. Its rent returns to the player with the rest."
+              "Reserved for future fields, so a pull open across an upgrade keeps its size.",
+              "Zero, but for the first 8 bytes of a pull paid under v1.0.0. Its rent",
+              "returns to the player with the rest."
             ],
             "type": {
               "array": [
                 "u8",
-                64
+                72
               ]
             }
           }
@@ -7541,19 +7402,6 @@
     },
     {
       "discriminator": [
-        68,
-        17,
-        158,
-        67,
-        212,
-        171,
-        164,
-        28
-      ],
-      "name": "PullDrawnFallback"
-    },
-    {
-      "discriminator": [
         80,
         238,
         108,
@@ -7981,8 +7829,8 @@
     },
     {
       "code": 6046,
-      "name": "FallbackNotReady",
-      "msg": "Too soon. This pull waits for its proof until its timeout, then for its beacon round, and the fallback opens an hour after the timeout"
+      "name": "BeaconNotDue",
+      "msg": "Too soon. This pull waits for its proof until its timeout, and then its beacon round draws it"
     },
     {
       "code": 6047,
@@ -8156,8 +8004,8 @@
     },
     {
       "code": 6081,
-      "name": "BeaconUnsettled",
-      "msg": "The cluster restarted too close to this pull for the beacon, so the fallback draws it"
+      "name": "RestartedRecently",
+      "msg": "Solana restarted not long ago. Pulls open again within about two days, once its clock has had time to catch up"
     }
   ]
 }

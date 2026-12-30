@@ -17,7 +17,7 @@ const DECODERS = {
   CollectionDisallowed: ev.getCollectionDisallowedEventDecoder, Deposited: ev.getDepositedEventDecoder, Evicted: ev.getEvictedEventDecoder, Rested: ev.getRestedEventDecoder,
   GuardianChanged: ev.getGuardianChangedEventDecoder, PoolPaused: ev.getPoolPausedEventDecoder, PageAdded: ev.getPageAddedEventDecoder,
   PullCharged: ev.getPullChargedEventDecoder, PullDrawn: ev.getPullDrawnEventDecoder,
-  PullDrawnBeacon: ev.getPullDrawnBeaconEventDecoder, PullDrawnFallback: ev.getPullDrawnFallbackEventDecoder, PullRefunded: ev.getPullRefundedEventDecoder,
+  PullDrawnBeacon: ev.getPullDrawnBeaconEventDecoder, PullRefunded: ev.getPullRefundedEventDecoder,
   PullRequested: ev.getPullRequestedEventDecoder, PullSeeded: ev.getPullSeededEventDecoder, ReleaseRecorded: ev.getReleaseRecordedEventDecoder,
   Relisted: ev.getRelistedEventDecoder, Reloaded: ev.getReloadedEventDecoder, Stranded: ev.getStrandedEventDecoder, ValueSet: ev.getValueSetEventDecoder,
   VrfKeyChanged: ev.getVrfKeyChangedEventDecoder, WithdrawRequested: ev.getWithdrawRequestedEventDecoder, Withdrawn: ev.getWithdrawnEventDecoder,

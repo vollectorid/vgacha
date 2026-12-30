@@ -715,31 +715,6 @@ pub struct FulfillBeacon<'info> {
     pub request: Box<Account<'info, PullRequest>>,
 }
 
-/// The oldest pending pull, drawn from a slot hash when neither a proof nor the beacon drew
-/// it. It takes the accounts `fulfill_pull` takes, and the sender is paid the tip.
-#[derive(Accounts)]
-pub struct FulfillFallback<'info> {
-    /// Anyone, once the fallback is open: receives the pull's tip.
-    #[account(mut)]
-    pub submitter: Signer<'info>,
-    /// The pool's config (PDA `["config"]`), which names the root (has_one): holds the next
-    /// pull to draw, and its totals follow the draws.
-    #[account(mut, seeds = [CONFIG_SEED], bump = config.bump, has_one = root)]
-    pub config: Box<Account<'info, Config>>,
-    /// The draw's root, the one the config names: the drawn collectibles leave it. Every page
-    /// the draws land on follows, writable, in the remaining accounts.
-    #[account(mut)]
-    pub root: AccountLoader<'info, Root>,
-    /// The oldest pending pull (PDA `["pull", player, nonce]`): records the draws, the amount
-    /// charged and the refund, and pays the tip.
-    #[account(mut, seeds = [PULL_SEED, request.player.as_ref(), &request.nonce.to_le_bytes()], bump = request.bump)]
-    pub request: Box<Account<'info, PullRequest>>,
-    /// The SlotHashes sysvar: the draw's seed is a slot hash from it.
-    /// CHECK: the SlotHashes sysvar (also checked in fallback_seed).
-    #[account(address = crate::helpers::SLOT_HASHES_ID @ VGachaError::BadSysvar)]
-    pub slot_hashes: UncheckedAccount<'info>,
-}
-
 /// Settle one drawn collectible. It stays in custody, so no collectible accounts
 /// are needed; the depositor is paid its earnings and its position's rent.
 #[derive(Accounts)]

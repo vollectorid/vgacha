@@ -409,28 +409,26 @@ pub struct PullRequest {
     /// Draws requested. `count` is the draws made, fewer if the price rose past
     /// `max_unit_price` first.
     pub requested_count: u8,
-    /// The slot its time to be proven ends at the latest (SlotHashes' length after
-    /// `requested_slot`, whose hash the proof needs), and the first whose hash may
-    /// seed the fallback.
-    pub fallback_slot: u64,
+    /// The slot its time to be proven ends at the latest: SlotHashes' length after
+    /// `requested_slot`, whose hash the proof needs.
+    pub proof_until_slot: u64,
     /// Lamports set aside for whoever draws the pull without a proof
-    /// (`fulfill_beacon`, `fulfill_fallback`). If the proof comes, it returns to the player when the
+    /// (`fulfill_beacon`). If the proof comes, it returns to the player when the
     /// request closes.
     pub tip: u64,
-    /// The fallback's window in slots: the SlotHashes length when paid (`fallback_seed_within`).
-    pub fallback_window: u64,
-    /// Reserved for future fields (zero), so a pull open across an upgrade keeps its
-    /// size. Its rent returns to the player with the rest.
-    pub reserved: [u8; 64],
+    /// Reserved for future fields, so a pull open across an upgrade keeps its size.
+    /// Zero, but for the first 8 bytes of a pull paid under v1.0.0. Its rent
+    /// returns to the player with the rest.
+    pub reserved: [u8; 72],
 }
 
 impl PullRequest {
     /// Whether its time to be proven still runs: until its beacon round is due by the
-    /// chain's clock (`beacon_round`), and by slots (`fallback_slot`). Once it is over
-    /// no proof is taken, and only then may the beacon or the fallback draw it, so no
-    /// pull has two draws open, nor any time between them with none.
+    /// chain's clock (`beacon_round`), and by slots (`proof_until_slot`). Once it is
+    /// over no proof is taken, and only then may the beacon draw it, so no pull has
+    /// two draws open, nor any time between them with none.
     pub(crate) fn can_be_proven(&self, timeout_secs: i64, clock: &Clock) -> bool {
-        clock.slot < self.fallback_slot && clock.unix_timestamp < beacon::due_at(beacon_round(self.requested_at, timeout_secs))
+        clock.slot < self.proof_until_slot && clock.unix_timestamp < beacon::due_at(beacon_round(self.requested_at, timeout_secs))
     }
 }
 

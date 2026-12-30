@@ -567,22 +567,6 @@
       "data": "h89/E//33ak="
     }
   ],
-  "fulfill_fallback": [
-    {
-      "program": "6NiTZRfp7cDuXKyfZPMSKtK5Pn8DQVn5oXS6eyAGMkeQ",
-      "accounts": [
-        {"address":"41gqhJ45HTzE418HkTrGT6wJ6fJCXCmyiJuqpDvXwnX4","signer":true,"writable":true},
-        {"address":"B2pHnVyW144DKjdXK4EsPJjhSkeusHhbGHUDSgS8cj3c","signer":false,"writable":true},
-        {"address":"2ufooZyD1sxZHhbjPcgMvPjyGR57fEeByrouZWSacHoV","signer":false,"writable":true},
-        {"address":"Bqj354FEqiRfjvBwJLCg4mHEZt9Kd42xYgcT9UaXj3G9","signer":false,"writable":true},
-        {"address":"SysvarS1otHashes111111111111111111111111111","signer":false,"writable":false},
-        {"address":"CigRDADTizbchRV3RDZNH1bEFAxWAUN4WXXDC4GCsggB","signer":false,"writable":true}
-      ],
-      "data": "cVKDCgMpxzU="
-    }
-  ],
-  "fulfill_fallback: collectibles drawn": ["61b72LoTV1P8fQPskpZg7qzEUa3gvRaYF7bzcjmPTUie","3xWm1DwKaUd9225yCDyfNPbos3CR5yULvneqtsUyKV9P"],
-  "fulfill_fallback: seed slot, seed hash, charged": ["106n","0505050505050505050505050505050505050505050505050505050505050505","26067343n"],
   "fulfill_pull": [
     {
       "program": "6NiTZRfp7cDuXKyfZPMSKtK5Pn8DQVn5oXS6eyAGMkeQ",

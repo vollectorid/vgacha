@@ -406,52 +406,10 @@ pub(crate) fn beacon_round(requested_at: i64, timeout_secs: i64) -> u64 {
     beacon::round_at(requested_at.saturating_add(timeout_secs))
 }
 
-/// Whether the beacon draws a pull paid at `requested_slot`, given the slot the
-/// cluster last restarted at (0 for never): not one paid within
-/// RESTART_SETTLE_SLOTS of a restart, nor one a restart came after.
-pub(crate) fn beacon_draws(requested_slot: u64, last_restart_slot: u64) -> bool {
-    last_restart_slot == 0 || requested_slot.saturating_sub(last_restart_slot) >= RESTART_SETTLE_SLOTS
-}
-
-/// When the fallback may draw a pull past its fallback slot. Where the beacon
-/// draws it, BEACON_GRACE_SECS after its timeout, or after the end of a freeze
-/// that held the beacon back past it (`frozen_until`), or both would open as the
-/// freeze ends and the first sender would pick. At once where it does not.
-pub(crate) fn fallback_opens_at(requested_at: i64, timeout_secs: i64, frozen_until: i64, beacon_draws: bool) -> i64 {
-    if beacon_draws { requested_at.saturating_add(timeout_secs).max(frozen_until).saturating_add(BEACON_GRACE_SECS) } else { requested_at }
-}
-
-/// The fallback seed of a pull whose fallback slot is `first`: the hash of the
-/// earliest slot that has one at or after the start of the current window,
-/// windows being `window` slots laid from `first`. Within a window this is the
-/// same hash for every caller at every moment (SlotHashes reaches back at least as
-/// many slots as it holds entries, so that hash stays in it while the window
-/// lasts), so nobody can pick an outcome by timing the call. Returns (slot, hash).
-pub(crate) fn fallback_seed(account: &UncheckedAccount, first: u64, now_slot: u64, window: u64) -> Result<(u64, [u8; 32])> {
-    require_keys_eq!(account.key(), SLOT_HASHES_ID, VGachaError::BadSysvar);
-    let data = account.try_borrow_data()?;
-    fallback_seed_within(&data, first, now_slot, window)
-}
-
-/// `fallback_seed` over the sysvar's bytes (u64 count, then (slot u64, hash)
-/// entries, newest first), with windows of `window` slots (the SlotHashes length the
-/// pull saw when paid), or fewer if the sysvar now holds fewer. Fixing the length
-/// at payment keeps window starts put while the sysvar grows on a young cluster.
-pub(crate) fn fallback_seed_within(data: &[u8], first: u64, now_slot: u64, window: u64) -> Result<(u64, [u8; 32])> {
-    require!(now_slot > first, VGachaError::FallbackNotReady);
-    let len = slot_hash_entries(data).ok_or_else(|| error!(VGachaError::BadSysvar))?;
-    require!(len > 0, VGachaError::FallbackNotReady);
-    let start = fallback_window_start(first, now_slot, (len as u64).min(window.max(1)));
-    // Newest first, so the last of the entries at or after `start` is the earliest.
-    let k = entries_at_or_after(data, len, start);
-    require!(k > 0, VGachaError::FallbackNotReady);
-    Ok((entry_slot(data, k - 1), entry_hash(data, k - 1)))
-}
-
-/// The start of the window `now_slot` falls in: windows of `window` slots
-/// laid from `first` (now_slot > first, window > 0), the last one begun.
-pub(crate) fn fallback_window_start(first: u64, now_slot: u64, window: u64) -> u64 {
-    first + (now_slot - 1 - first) / window * window
+/// Whether `slot` is within RESTART_SETTLE_SLOTS of the cluster's last restart
+/// (`last_restart_slot`, 0 for never), when the chain's clock may lag the world's.
+pub(crate) fn restarted_recently(slot: u64, last_restart_slot: u64) -> bool {
+    last_restart_slot != 0 && slot.saturating_sub(last_restart_slot) < RESTART_SETTLE_SLOTS
 }
 
 /// The number of SlotHashes entries, once the bytes are known to hold them all.
@@ -498,11 +456,6 @@ fn draw_seed(domain: &[u8], input: &[u8], number: u64, random: &[u8]) -> [u8; 64
 /// signature of its round.
 pub(crate) fn beacon_beta(alpha: &[u8; 32], round: u64, signature: &[u8; beacon::BEACON_SIGNATURE_LEN]) -> [u8; 64] {
     draw_seed(BEACON_DOMAIN, alpha, round, signature)
-}
-
-/// The draw seed of a pull the fallback draws: its VRF input mixed with a slot hash.
-pub(crate) fn fallback_beta(alpha: &[u8; 32], slot: u64, hash: &[u8; 32]) -> [u8; 64] {
-    draw_seed(FALLBACK_DOMAIN, alpha, slot, hash)
 }
 
 /// The hash of exactly `slot` in the SlotHashes sysvar, if it is still there.

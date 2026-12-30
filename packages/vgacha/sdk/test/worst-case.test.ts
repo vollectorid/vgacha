@@ -26,7 +26,7 @@ import {
 } from "../src/index.js";
 import { failure, VERSIONS } from "./helpers.js";
 import {
-  allowedBytes, clockAt, CLOCK, coreAsset, enc, fakeAccountsRpc, fenwick, freshAddress, lastRestartAt, LAST_RESTART_SLOT, NO_KEY, pageBytes, pageTree, poolWith, positionBytes,
+  allowedBytes, clockAt, CLOCK, coreAsset, enc, fakeAccountsRpc, fenwick, freshAddress, NO_KEY, pageBytes, pageTree, poolWith, positionBytes,
   pullBytes, RENT, rentOf, rentSysvar, ROOT, rootBytes, tokenAccount, USDC, type Stored,
 } from "./pool-fixture.js";
 
@@ -79,7 +79,6 @@ async function world(fields: Record<string, unknown> = {}) {
   const m = await poolWith({ ...FIELDS, keeper: owner.address, ...fields });
   m.set(CLOCK, clockAt(NOW, 1_000n));
   m.set(RENT, rentSysvar());
-  m.set(LAST_RESTART_SLOT, lastRestartAt(0n));
   const [authority] = await findAuthorityPda();
   /** The metadata of a pNFT in a verified `collection`, under a rule set of its own. */
   const metadata = async (mint: Address, collection: Address) => {
@@ -142,7 +141,7 @@ async function latePull() {
   const w = await world({ nextFulfillId: 4n, nextRequestId: 5n, activeCount: MAX_PULLS, totalWeight: 1_000n * BigInt(MAX_PULLS), fulfillTimeoutSecs: 90n });
   await w.pages(MAX_PULLS, occupants);
   w.m.set(await freshAddress(), program(pullBytes(w.owner.address, [], {
-    id: 4n, count: MAX_PULLS, requestedCount: MAX_PULLS, status: RequestStatus.Awaiting, requestedAt: NOW - 200n, requestedSlot: 90n, maxUnitPrice: 10n ** 18n, fallbackSlot: 602n, fallbackWindow: 512n,
+    id: 4n, count: MAX_PULLS, requestedCount: MAX_PULLS, status: RequestStatus.Awaiting, requestedAt: NOW - 200n, requestedSlot: 90n, maxUnitPrice: 10n ** 18n, proofUntilSlot: 602n,
   })));
   return w;
 }
@@ -332,8 +331,8 @@ async function pullsToDraw(submitter: TransactionSigner, n: number, draws: numbe
 }
 /** The same past their timeout, by their beacon round. */
 async function pullsDrawnLate(submitter: TransactionSigner, n: number, draws: number) {
-  return Promise.all(Array.from({ length: n }, async () => sdk.getFulfillLateInstructions({
-    submitter, root: ROOT, request: await freshAddress(), randomness: { how: "beacon", round: 1n, signature: new Uint8Array(64) }, pages: await fresh(draws), draws,
+  return Promise.all(Array.from({ length: n }, async () => sdk.getFulfillBeaconInstructions({
+    submitter, root: ROOT, request: await freshAddress(), signature: new Uint8Array(64), pages: await fresh(draws), draws,
   })));
 }
 const depositsOf = (kind: number, n: number): Batch["build"] => async (shape) => {
@@ -406,7 +405,7 @@ const BATCHES: Record<string, Record<string, Batch>> = {
     "pulls of one": { room: TIP_ROOM, build: packed((p) => pullsToDraw(p, 16, 1)), at: { 1: [7, 3, "computeUnits"], 0: [5, 4, "bytes"], withTable: [5, 4] } },
     "pulls whose count is not given": { room: TIP_ROOM, build: packed((p) => pullsToDraw(p, 12, 1, false)), at: { 1: [5, 3, "computeUnits"], 0: [5, 3, "computeUnits"], withTable: [5, 3] } },
   },
-  getFulfillLateInstructions: {
+  getFulfillBeaconInstructions: {
     "late pulls of ten, each over ten pages": { room: TIP_ROOM, build: packed((p) => pullsDrawnLate(p, 12, MAX_PULLS)), at: { 1: [4, 3, "computeUnits"], 0: [1, 12, "bytes"], withTable: [2, 6] } },
     "late pulls of one": { room: TIP_ROOM, build: packed((p) => pullsDrawnLate(p, 12, 1)), at: { 1: [5, 3, "computeUnits"], 0: [5, 3, "computeUnits"], withTable: [5, 3] } },
   },
@@ -531,7 +530,7 @@ describe("the program's own instructions, as the generated builders make them", 
   };
   /** The most accounts past the named ones: a page a draw, a pNFT's Token Metadata accounts. claim_many and reclaim_rent are split by their builders. */
   const remainingOf: Record<string, number> = {
-    fulfill_pull: MAX_PULLS, fulfill_beacon: MAX_PULLS, fulfill_fallback: MAX_PULLS, deposit_pnft: 11, withdraw: 11, finish_withdraw: 11, evict_blocked: 11, reload_parked: 11, claim_many: 2, reclaim_rent: 1,
+    fulfill_pull: MAX_PULLS, fulfill_beacon: MAX_PULLS, deposit_pnft: 11, withdraw: 11, finish_withdraw: 11, evict_blocked: 11, reload_parked: 11, claim_many: 2, reclaim_rent: 1,
   };
 
   it("have a generated builder each, and none has another", () => {
@@ -576,7 +575,7 @@ describe("what packing counts for each instruction", () => {
     disallow_collection: [13_054, 1, 329], add_page: [16_749, 2, 421], deposit: [59_680, 4, 1_030], deposit_pnft: [306_105, 18, 3_436], set_value: [25_949, 1, 347], open_reprice_window: [13_719, 1, 348],
     end_reprice_window: [13_663, 1, 335], claim: [27_653, 2, 533], claim_many: [285_628, 2, 2_956], withdraw: [47_221, 2, 813], finish_withdraw: [77_022, 9, 1_939], strand_leaving: [48_118, 3, 710],
     evict_blocked: [49_687, 4, 713], rest: [46_564, 4, 722], reload_parked: [38_130, 1, 367], strand_parked: [19_586, 1, 367], request_pull: [66_431, 5, 944], fulfill_pull: [199_000, 1, 1_426],
-    fulfill_beacon: [293_215, 1, 1_350], fulfill_fallback: [124_292, 1, 1_288], settle: [94_967, 9, 1_842], refund_pull: [33_773, 2, 506], relist: [20_077, 1, 369],
+    fulfill_beacon: [293_215, 1, 1_350], settle: [94_967, 9, 1_842], refund_pull: [33_773, 2, 506], relist: [20_077, 1, 369],
   };
   /** The most of a pNFT's withdrawal and its completion, moved through Token Metadata. */
   const MEASURED_PNFT: typeof MEASURED = { withdraw: [286_583, 17, 3_425], finish_withdraw: [303_480, 18, 3_640] };
@@ -599,7 +598,7 @@ describe("what packing counts for each instruction", () => {
   });
 
   it("is close to it for what goes in batches, so none leaves half empty", () => {
-    for (const name of ["deposit", "deposit_pnft", "withdraw", "settle", "relist", "set_value", "refund_pull", "fulfill_pull", "fulfill_beacon", "fulfill_fallback", "claim_many", "reload_parked"]) {
+    for (const name of ["deposit", "deposit_pnft", "withdraw", "settle", "relist", "set_value", "refund_pull", "fulfill_pull", "fulfill_beacon", "claim_many", "reload_parked"]) {
       const extra = name === "deposit_pnft" ? [TOKEN_METADATA_PROGRAM_ADDRESS] : Array(EXTRA[name] ?? 0).fill(NO_KEY);
       const [units, , logs] = counted(name, extra), [tookUnits, , tookLogs] = MEASURED[name]!;
       expect(units! / tookUnits, `${name}, compute`).toBeLessThan(1.4);

@@ -13,7 +13,7 @@ import {
 } from "@solana/kit";
 import {
   createVGachaTransactionMessage, estimateComputeUnits, findConfigPda, fitsInOneTransaction, getClaimManyInstructionAsync, getDepositInstructionAsync,
-  getDepositPnftInstructionAsync, getFulfillBeaconInstructionAsync, getFulfillFallbackInstructionAsync, getFulfillPullInstructions, getReclaimRentInstructionAsync, getRefundPullInstructionAsync,
+  getDepositPnftInstructionAsync, getFulfillBeaconInstructionAsync, getFulfillPullInstructions, getReclaimRentInstructionAsync, getRefundPullInstructionAsync,
   getRequestPullInstructionAsync, getSetParamsInstruction, getSetValueInstructionAsync, getSettleInstructionAsync, getWithdrawInstructionAsync, MAX_COMPUTE_UNITS,
   packInstructionGroups, PACK_COMPUTE_BUDGET, paramsOf, decodePoolConfig, pnftTransferAccounts, transactionSizeLimitOf, transactionSizeOf, withHeadroom,
 } from "../src/index.js";
@@ -51,7 +51,6 @@ async function families(payer: TransactionSigner) {
     claimMany: [withTail(await getClaimManyInstructionAsync({ depositor: s(depositor!), depositorUsdc: usdc! }), claimPairs)],
     fulfill: await getFulfillPullInstructions({ submitter: payer, root: root!, request: request!, proof: new Uint8Array(80).fill(7), pages: pages.slice(0, 3) }),
     beacon: [withTail(await getFulfillBeaconInstructionAsync({ submitter: payer, root: root!, request: request!, signature: new Uint8Array(64) }), pages.slice(0, 10).map((p) => ({ address: p, role: AccountRole.WRITABLE })))],
-    fallback: [withTail(await getFulfillFallbackInstructionAsync({ submitter: payer, root: root!, request: request! }), pages.slice(0, 2).map((p) => ({ address: p, role: AccountRole.WRITABLE })))],
     reclaim: [withTail(await getReclaimRentInstructionAsync({ root: root! }), pages.map((p) => ({ address: p, role: AccountRole.WRITABLE })))],
     setValue: [await getSetValueInstructionAsync({ priceAuthority: s(owner!), root: root!, page: page!, position: (await addrs(1))[0]!, allowed: (await addrs(1))[0]!, value: 7n, expectedValue: 0n })],
     admin: [getSetParamsInstruction({ admin: s(owner!), config, params: paramsOf(decodePoolConfig(configBytes({ treasury: owner, priceAuthority: owner }))), expectedVersion: 1 })],

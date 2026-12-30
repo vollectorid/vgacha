@@ -8,7 +8,7 @@ type Action = fn(&mut World);
 /// The ordinary steps and their weights. A step draws below the total weight
 /// and takes the action whose share holds the draw, in this order, so the
 /// order and weights fix which action a seed's draw selects.
-const STEPS: [(usize, Action); 31] = [
+const STEPS: [(usize, Action); 30] = [
     (18, World::deposit),
     (12, World::set_value),
     (6, |w| w.withdraw(false)),
@@ -19,7 +19,6 @@ const STEPS: [(usize, Action); 31] = [
     (2, World::refund_pull),
     (4, World::relist),
     (2, World::fulfill_beacon),
-    (1, World::fulfill_fallback),
     (2, World::claim),
     (2, World::claim_many),
     (5, World::reload_parked),
@@ -53,7 +52,7 @@ const STEP_WEIGHT: usize = {
 };
 
 /// The ordinary actions a probe tries while the guardian's freeze holds.
-pub const PROBES: [Action; 21] = [
+pub const PROBES: [Action; 20] = [
     World::deposit,
     World::set_value,
     |w| w.withdraw(false),
@@ -63,7 +62,6 @@ pub const PROBES: [Action; 21] = [
     World::settle,
     World::refund_pull,
     World::relist,
-    World::fulfill_fallback,
     World::claim,
     World::claim_many,
     World::reload_parked,
@@ -181,9 +179,9 @@ fn run(fix: &Path, seed: u64, steps: usize, prepare: impl FnOnce(&mut World)) ->
 /// The chain changes underneath the pool: slots arrive far faster or slower than
 /// mainnet's 5 per second (at 10 a second a proof's time ends by slots), and rent varies between a tenth and double while pulls are
 /// open, and the cluster restarts. Every invariant must hold after every step,
-/// every pull must still be drawn (by proof, by the beacon, or by the fallback
-/// near a restart), and everything must drain back to its owners. When a pull may
-/// be drawn without a proof may change, never whether it can.
+/// every pull must still be drawn (by proof or by the beacon), and everything must
+/// drain back to its owners. When a pull may be drawn without a proof may change,
+/// never whether it can.
 #[test]
 #[ignore = "needs FUZZ_FIXTURES: scripts/vgacha/fuzz-prepare.sh"]
 fn the_pool_holds_whatever_the_chain_does() {
@@ -203,7 +201,6 @@ fn the_pool_holds_whatever_the_chain_does() {
             random_step(&mut w);
             // SlotHashes' length changes now and then (shorter than mainnet's 512,
             // the most the sysvar can hold), with pulls paid under the old length still waiting.
-            // Their windows stay the length they saw, or what the sysvar holds.
             if w.rng.chance(1) {
                 let len = [512usize, 300, 64, 400][w.rng.below(4)];
                 SLOT_HASHES_LEN.with(|l| l.set(len));
@@ -218,9 +215,9 @@ fn the_pool_holds_whatever_the_chain_does() {
         w.check(steps + 1);
         SLOT_HASHES_LEN.with(|l| l.set(512));
         let ok = |label: &str| w.went_through(label);
-        eprintln!("  {:.1} slots a second, rent moved {} times, SlotHashes' length {} times: {} pulls proved, {} drawn by the beacon and {} by the fallback, drained ({dust} base units of rounding)",
+        eprintln!("  {:.1} slots a second, rent moved {} times, SlotHashes' length {} times: {} pulls proved, {} drawn by the beacon, drained ({dust} base units of rounding)",
             pace as f64 / 10.0, w.noted("rent changed"), w.noted("SlotHashes length changed"),
-            ok("fulfill_pull") + ok("drain: fulfill_pull"), ok("fulfill_beacon") + ok("drain: fulfill_beacon"), ok("fulfill_fallback") + ok("drain: fulfill_fallback"));
+            ok("fulfill_pull") + ok("drain: fulfill_pull"), ok("fulfill_beacon") + ok("drain: fulfill_beacon"));
         // Count successes in the run or its final drain (the drain itself asserts
         // that every pull is drawn).
         for must in ["request_pull", "settle", "withdraw"] {
@@ -305,7 +302,7 @@ fn random_sequences_keep_every_invariant() {
     if fix.join("token_metadata.so").exists() {
         assert!(went("deposit_pnft") > 0, "no pNFT was ever deposited");
     }
-    for must in ["deposit", "set_value", "withdraw", "request_pull", "fulfill_pull", "fulfill_beacon", "fulfill_fallback", "settle", "refund_pull", "relist", "claim", "claim_many", "reload_parked",
+    for must in ["deposit", "set_value", "withdraw", "request_pull", "fulfill_pull", "fulfill_beacon", "settle", "refund_pull", "relist", "claim", "claim_many", "reload_parked",
                  "evict_blocked", "rest", "strand_parked", "record_release", "take_rent_surplus", "reclaim_rent", "claim_owed", "guardian_freeze", "lift_freeze",
                  "open_reprice_window", "end_reprice_window"] {
         assert!(went(must) > 0, "{must} never succeeded");

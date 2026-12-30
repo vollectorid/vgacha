@@ -3,8 +3,8 @@
 // the keepers' payouts (making no account nobody needs, and leaving a
 // collectible drawn and not settled yet alone), the page a parked collectible
 // goes back into, when a strand is due, refunds to a player's account, the
-// late draw of a pull (by the beacon, or by the fallback) paid before an upgrade grew its account (and none
-// while the pool is frozen), the rent the root and pages hold above their
+// late draw of a pull paid before an upgrade grew its account (and none while
+// the pool is frozen), the rent the root and pages hold above their
 // minimum going back to the rent fund in packed transactions, and the
 // keeper's refills. Packing many settlements, claims, deposits and
 // withdrawals is in packing.test.ts, the freeze across every builder in
@@ -20,7 +20,7 @@ import {
 } from "../src/index.js";
 import { expectSendable, SIZE_LIMIT, VERSIONS, wireSize } from "./helpers.js";
 import {
-  allowedBytes, CLOCK, clockAt, coreAsset, createsAta, enc, fakeAccountsRpc, fenwick, freshAddress, LAST_RESTART_SLOT, lastRestartAt, NO_KEY, pageBytes, pageTree, poolWith, positionBytes, pullBytes,
+  allowedBytes, CLOCK, clockAt, coreAsset, createsAta, enc, fakeAccountsRpc, fenwick, freshAddress, NO_KEY, pageBytes, pageTree, poolWith, positionBytes, pullBytes,
   recordingAccountsRpc, rentOf, ROOT, rootBytes, SLOT_HASHES, slotHashes, stockedPool, tokenAccount, TREASURY, USDC,
 } from "./pool-fixture.js";
 
@@ -322,12 +322,11 @@ describe("the draw of a pull past its timeout", () => {
   const PAID_AT = 1_798_546_392n;
   /** The clock once the pull's round is out (its timeout and up to a round after it was paid). */
   const OUT = PAID_AT + 91n;
-  const HOUR_LATE = PAID_AT + 90n + 3_600n;
   /**
    * A pull awaiting its draw, its time to be proven over at slot 100, paid before
-   * an upgrade grew its account; the clock at slot 110 and `unix`, the cluster last restarted at `restart`.
+   * an upgrade grew its account; the clock at slot 110 and `unix`.
    */
-  async function latePull({ fields = {}, unix = OUT, restart = 0n }: { fields?: Record<string, unknown>; unix?: bigint; restart?: bigint } = {}) {
+  async function latePull({ fields = {}, unix = OUT }: { fields?: Record<string, unknown>; unix?: bigint } = {}) {
     const submitter = await generateKeyPairSigner();
     const page = await freshAddress();
     const occupants = await Promise.all(Array.from({ length: 3 }, freshAddress));
@@ -339,15 +338,14 @@ describe("the draw of a pull past its timeout", () => {
     accounts.set(page, { owner: VGACHA_PROGRAM_ADDRESS, data: pageBytes(0, occupants, { tree: pageTree(weights, pageSlots) }) });
     const full = pullBytes(submitter.address, [], {
       id: 4n, count: 2, status: RequestStatus.Awaiting, alpha: new Uint8Array(32).fill(9), requestedAt: PAID_AT, requestedSlot: 90n, maxUnitPrice: 10n ** 15n, requestedCount: 2,
-      fallbackSlot: 100n, fallbackWindow: 512n,
+      proofUntilSlot: 100n,
     });
     expect(full.length).toBe(getPullRequestSize());
-    // As paid before the last fields were appended, with the fallback window and the reserved bytes missing.
+    // As paid before the last fields were appended, with the reserved bytes missing.
     const request = (await generateKeyPairSigner()).address;
     accounts.set(request, { owner: VGACHA_PROGRAM_ADDRESS, data: full.subarray(0, full.length - 72) });
     // The clock at slot 110 and SlotHashes holding 110 down to 105.
     accounts.set(CLOCK, clockAt(unix, 110n));
-    accounts.set(LAST_RESTART_SLOT, lastRestartAt(restart));
     accounts.set(SLOT_HASHES, slotHashes([110n, 109n, 108n, 107n, 106n, 105n]));
     return { accounts, submitter, request, page, occupants };
   }
@@ -361,7 +359,7 @@ describe("the draw of a pull past its timeout", () => {
     const asked: bigint[] = [];
     const drawn = await getLateDrawInstructions({ rpc, submitter, beaconSignature: async (round) => { asked.push(round); return signature; } });
     expect(asked).toEqual([23_675_137n]);
-    expect(drawn!.randomness).toEqual({ how: "beacon", round: 23_675_137n, signature });
+    expect([drawn!.round, drawn!.signature]).toEqual([23_675_137n, signature]);
     expect(drawn!.requestId).toBe(4n);
     expect(drawn!.collectibles).toHaveLength(2);
     expect(drawn!.collectibles.every((c) => occupants.includes(c))).toBe(true);
@@ -374,24 +372,19 @@ describe("the draw of a pull past its timeout", () => {
     expect(scans[0]!.some((f) => f.dataSize != null)).toBe(false);
   });
 
-  it("keeps to the beacon for an hour, and falls back to a slot hash only then and only without its signature", async () => {
-    const early = await latePull({ unix: HOUR_LATE - 1n });
-    await expect(getLateDrawInstructions({ rpc: fakeAccountsRpc(early.accounts), submitter: early.submitter, beaconSignature: unavailable })).rejects.toThrow(/down/);
-    expect(await getLateDrawInstructions({ rpc: fakeAccountsRpc(early.accounts), submitter: early.submitter, beaconSignature: async () => null })).toBeNull();
-    const late = await latePull({ unix: HOUR_LATE });
-    const how = async (read: () => Promise<Uint8Array | null>) => (await getLateDrawInstructions({ rpc: fakeAccountsRpc(late.accounts), submitter: late.submitter, beaconSignature: read }))!.randomness.how;
-    expect(await how(beaconSignature)).toBe("beacon");
-    expect(await how(unavailable)).toBe("fallback");
-    expect(await how(async () => null)).toBe("fallback");
-    // A freeze that ended since keeps the hour for the beacon.
-    const thawed = await latePull({ unix: HOUR_LATE, fields: { frozenUntil: HOUR_LATE - 1n } });
-    await expect(getLateDrawInstructions({ rpc: fakeAccountsRpc(thawed.accounts), submitter: thawed.submitter, beaconSignature: unavailable })).rejects.toThrow(/down/);
-  });
-
-  it("draws by the fallback at once a pull paid near a cluster restart, asking the beacon nothing", async () => {
-    const { accounts, submitter } = await latePull({ restart: 80n });
-    const drawn = await getLateDrawInstructions({ rpc: fakeAccountsRpc(accounts), submitter, beaconSignature: unavailable });
-    expect(drawn!.randomness).toMatchObject({ how: "fallback", slot: 110n });
+  it("waits for the beacon however long it takes, and draws the same then", async () => {
+    const early = await latePull();
+    const drawn = async (unix: bigint, read: () => Promise<Uint8Array | null>) => {
+      early.accounts.set(CLOCK, clockAt(unix, 110n));
+      return getLateDrawInstructions({ rpc: fakeAccountsRpc(early.accounts), submitter: early.submitter, beaconSignature: read });
+    };
+    for (const unix of [OUT, OUT + 3_600n, OUT + 30n * 86_400n]) {
+      await expect(drawn(unix, unavailable)).rejects.toThrow(/down/);
+      expect(await drawn(unix, async () => null)).toBeNull();
+    }
+    const [now, monthsLater] = [await drawn(OUT, beaconSignature), await drawn(OUT + 90n * 86_400n, beaconSignature)];
+    expect(now!.collectibles).toHaveLength(2);
+    expect([monthsLater!.round, monthsLater!.collectibles, monthsLater!.instructions]).toEqual([now!.round, now!.collectibles, now!.instructions]);
   });
 
   it("builds nothing while the guardian's freeze holds (the program refuses it, Frozen)", async () => {
@@ -407,13 +400,12 @@ describe("the draw of a pull past its timeout", () => {
   it("reads the root and asks the beacon only once the pull's round is out", async () => {
     const { m } = await stockedPool({ nextFulfillId: 3n, nextRequestId: 4n, fulfillTimeoutSecs: 90n });
     const request = await freshAddress();
-    m.set(LAST_RESTART_SLOT, lastRestartAt(0n));
-    m.set(request, { owner: VGACHA_PROGRAM_ADDRESS, data: pullBytes(await freshAddress(), [], { id: 3n, status: RequestStatus.Awaiting, requestedAt: PAID_AT, fallbackSlot: 10_000n, count: 1 }) });
+    m.set(request, { owner: VGACHA_PROGRAM_ADDRESS, data: pullBytes(await freshAddress(), [], { id: 3n, status: RequestStatus.Awaiting, requestedAt: PAID_AT, proofUntilSlot: 10_000n, count: 1 }) });
     const nothingYet = async (unix: bigint, slot: bigint) => {
       m.set(CLOCK, clockAt(unix, slot));
       const { rpc, calls } = recordingAccountsRpc(m);
       expect(await getLateDrawInstructions({ rpc, submitter: await generateKeyPairSigner(), beaconSignature: unavailable })).toBeNull();
-      // The config, the clock and the last restart, then the scan for the queue head: nothing more.
+      // The config and the clock, then the scan for the queue head: nothing more.
       expect([calls.getMultipleAccounts, calls.getProgramAccounts]).toEqual([1, 1]);
     };
     await nothingYet(PAID_AT + 1n, 9_000n);

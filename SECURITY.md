@@ -48,7 +48,7 @@ with examples for this program.
 |---|---|---|
 | Critical | funds or collectibles taken, or held for good | taking USDC from the vault or a collectible from custody; drawing or settling a collectible to someone other than the player; paying a depositor's earnings to someone else; choosing or predicting a draw before paying; an upgrade or settings change that skips its time lock |
 | High | funds or collectibles held for a long time, or the pool's books broken | a pull that can never be drawn, settled or refunded; a withdrawal blocked beyond what the program's rules allow; the vault holding less than what the pool owes; a freeze longer than 10 days, or one that can be repeated |
-| Medium | the pool working against its rules, without loss | a pull charged more than its signed maximum or than the pool's price at its draw; a price moved outside its bounds; draws stalled past the timeout with neither the beacon nor the fallback taking over; griefing that costs others more than it costs the attacker |
+| Medium | the pool working against its rules, without loss | a pull charged more than its signed maximum or than the pool's price at its draw; a price moved outside its bounds; a pull that cannot be drawn past its timeout though its beacon round is out, or that has a second draw to choose from; griefing that costs others more than it costs the attacker |
 | Low | a rule bent with little impact | rounding in the pool's favour beyond its documented unit; an event or a record that misstates what happened; a check missing where another one still stops the harm |
 
 We set the severity with you in the advisory. If we cannot agree, the

@@ -20,10 +20,10 @@ const STOPPED_BY_PAUSE: [&[u8]; 7] = [
 /// Instructions the pause never stops. Every exit, payout and draw of a pull
 /// already paid goes on as if the pool were open, and so does reclaiming the
 /// pool's own rent.
-const OPEN_WHILE_PAUSED: [&[u8]; 15] = [
+const OPEN_WHILE_PAUSED: [&[u8]; 14] = [
     args::Withdraw::DISCRIMINATOR, args::FinishWithdraw::DISCRIMINATOR, args::Claim::DISCRIMINATOR, args::ClaimMany::DISCRIMINATOR,
     args::ClaimOwed::DISCRIMINATOR, args::Settle::DISCRIMINATOR, args::RefundPull::DISCRIMINATOR, args::StrandLeaving::DISCRIMINATOR,
-    args::Relist::DISCRIMINATOR, args::FulfillPull::DISCRIMINATOR, args::FulfillBeacon::DISCRIMINATOR, args::FulfillFallback::DISCRIMINATOR,
+    args::Relist::DISCRIMINATOR, args::FulfillPull::DISCRIMINATOR, args::FulfillBeacon::DISCRIMINATOR,
     args::SweepFees::DISCRIMINATOR, args::EvictBlocked::DISCRIMINATOR, args::ReclaimRent::DISCRIMINATOR,
 ];
 

@@ -124,22 +124,20 @@ export type PullRequest = {
    */
   requestedCount: number;
   /**
-   * The slot its time to be proven ends at the latest (SlotHashes' length after
-   * `requested_slot`, whose hash the proof needs), and the first whose hash may
-   * seed the fallback.
+   * The slot its time to be proven ends at the latest: SlotHashes' length after
+   * `requested_slot`, whose hash the proof needs.
    */
-  fallbackSlot: bigint;
+  proofUntilSlot: bigint;
   /**
    * Lamports set aside for whoever draws the pull without a proof
-   * (`fulfill_beacon`, `fulfill_fallback`). If the proof comes, it returns to the player when the
+   * (`fulfill_beacon`). If the proof comes, it returns to the player when the
    * request closes.
    */
   tip: bigint;
-  /** The fallback's window in slots: the SlotHashes length when paid (`fallback_seed_within`). */
-  fallbackWindow: bigint;
   /**
-   * Reserved for future fields (zero), so a pull open across an upgrade keeps its
-   * size. Its rent returns to the player with the rest.
+   * Reserved for future fields, so a pull open across an upgrade keeps its size.
+   * Zero, but for the first 8 bytes of a pull paid under v1.0.0. Its rent
+   * returns to the player with the rest.
    */
   reserved: ReadonlyUint8Array;
 };
@@ -202,22 +200,20 @@ export type PullRequestArgs = {
    */
   requestedCount: number;
   /**
-   * The slot its time to be proven ends at the latest (SlotHashes' length after
-   * `requested_slot`, whose hash the proof needs), and the first whose hash may
-   * seed the fallback.
+   * The slot its time to be proven ends at the latest: SlotHashes' length after
+   * `requested_slot`, whose hash the proof needs.
    */
-  fallbackSlot: number | bigint;
+  proofUntilSlot: number | bigint;
   /**
    * Lamports set aside for whoever draws the pull without a proof
-   * (`fulfill_beacon`, `fulfill_fallback`). If the proof comes, it returns to the player when the
+   * (`fulfill_beacon`). If the proof comes, it returns to the player when the
    * request closes.
    */
   tip: number | bigint;
-  /** The fallback's window in slots: the SlotHashes length when paid (`fallback_seed_within`). */
-  fallbackWindow: number | bigint;
   /**
-   * Reserved for future fields (zero), so a pull open across an upgrade keeps its
-   * size. Its rent returns to the player with the rest.
+   * Reserved for future fields, so a pull open across an upgrade keeps its size.
+   * Zero, but for the first 8 bytes of a pull paid under v1.0.0. Its rent
+   * returns to the player with the rest.
    */
   reserved: ReadonlyUint8Array;
 };
@@ -248,10 +244,9 @@ export function getPullRequestEncoder(): FixedSizeEncoder<PullRequestArgs> {
       ["drawAcc", getArrayEncoder(getU128Encoder(), { size: 10 })],
       ["drawPremiumAcc", getArrayEncoder(getU128Encoder(), { size: 10 })],
       ["requestedCount", getU8Encoder()],
-      ["fallbackSlot", getU64Encoder()],
+      ["proofUntilSlot", getU64Encoder()],
       ["tip", getU64Encoder()],
-      ["fallbackWindow", getU64Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 64)],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 72)],
     ]),
     (value) => ({ ...value, discriminator: PULL_REQUEST_DISCRIMINATOR }),
   );
@@ -282,10 +277,9 @@ export function getPullRequestDecoder(): FixedSizeDecoder<PullRequest> {
     ["drawAcc", getArrayDecoder(getU128Decoder(), { size: 10 })],
     ["drawPremiumAcc", getArrayDecoder(getU128Decoder(), { size: 10 })],
     ["requestedCount", getU8Decoder()],
-    ["fallbackSlot", getU64Decoder()],
+    ["proofUntilSlot", getU64Decoder()],
     ["tip", getU64Decoder()],
-    ["fallbackWindow", getU64Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 64)],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 72)],
   ]);
 }
 

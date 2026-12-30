@@ -6,8 +6,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  ACC_SCALE, BEACON, BEACON_GRACE_SECS, MAX_FULFILL_TIMEOUT_SECS, PREMIUM_WEIGHT_CAP_VALUE, BPS, CollectibleKind, EXIT_PRIORITY_SECS, FREEZE_OPEN_SECS, FREEZE_SECS, QUEUE_GRACE_SECS, MAX_CLAIM_BATCH, MAX_PAGES, MAX_PULLS,
-  PositionStatus, REPRICE_COOLDOWN_SECS, REPRICE_GRACE_SECS, REPRICE_HOLD_SECS, VALUE_BAND_FACTOR, VALUE_BAND_SECS, REST_BELOW_BPS, RESTART_SETTLE_SLOTS, STRAND_AFTER_SECS, WEIGHT_SCALE,
+  ACC_SCALE, BEACON, MAX_FULFILL_TIMEOUT_SECS, PREMIUM_WEIGHT_CAP_VALUE, BPS, CollectibleKind, EXIT_PRIORITY_SECS, FREEZE_OPEN_SECS, FREEZE_SECS, QUEUE_GRACE_SECS, MAX_CLAIM_BATCH, MAX_PAGES, MAX_PULLS,
+  PositionStatus, REPRICE_COOLDOWN_SECS, REPRICE_GRACE_SECS, REPRICE_HOLD_SECS, VALUE_BAND_FACTOR, VALUE_BAND_SECS, REST_BELOW_BPS, STRAND_AFTER_SECS, WEIGHT_SCALE,
 } from "../src/index.js";
 
 const source = new URL("../../../../programs/vgacha/src/constants.rs", import.meta.url);
@@ -50,23 +50,15 @@ describe.skipIf(!here)("the SDK's copies of the program's constants", () => {
   });
   it("the beacon: its network's key, genesis and period, and when it draws a pull", () => {
     expect(MAX_FULFILL_TIMEOUT_SECS).toBe(num("MAX_FULFILL_TIMEOUT_SECS"));
-    expect(BEACON_GRACE_SECS).toBe(num("BEACON_GRACE_SECS"));
-    expect(RESTART_SETTLE_SLOTS).toBe(num("RESTART_SETTLE_SLOTS"));
     const rs = readFileSync(beaconSource, "utf8");
     const of = (name: string) => rs.match(new RegExp(`const ${name}: [^=]+= ([^;]+);`))![1]!;
     expect(BEACON.genesis).toBe(BigInt(of("BEACON_GENESIS").replace(/_/g, "")));
     expect(BEACON.period).toBe(BigInt(of("BEACON_PERIOD_SECS")));
     expect(of("BEACON_KEY").replace(/hex\(\s*b"|[\\\s]|",?\s*\)$/g, "")).toBe(BEACON.publicKey);
   });
-  it("the fallback's first slot is the one the program stored, not one reckoned here", () => {
-    // The program measures the chain's pace when the pull is paid and keeps
-    // the slot in the request, so the SDK repeats no slot rate and no window.
-    const rs = readFileSync(source, "utf8");
-    expect(rs).not.toMatch(/SLOTS_PER_SEC|FALLBACK_WINDOW_SLOTS/);
-  });
   it("the seeds' domains", () => {
     const vrf = readFileSync(vrfSource, "utf8");
-    for (const name of ["SEED_DOMAIN", "BEACON_DOMAIN", "FALLBACK_DOMAIN"]) expect(vrf).toContain(`const ${name} = enc("${text(name)}")`);
+    for (const name of ["SEED_DOMAIN", "BEACON_DOMAIN"]) expect(vrf).toContain(`const ${name} = enc("${text(name)}")`);
   });
   it("position states and collectible kinds", () => {
     for (const [name, value] of Object.entries({ LIVE: PositionStatus.Live, PARKED: PositionStatus.Parked, STUCK: PositionStatus.Stuck, LEAVING: PositionStatus.Leaving, PRICING: PositionStatus.Pricing, HELD: PositionStatus.Held, RESTING: PositionStatus.Resting })) {

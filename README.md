@@ -30,7 +30,7 @@ is [`@vollectorid/vgacha-sdk`](packages/vgacha/sdk/README.md) on npm.
 | Config | [`3Q4jBAto9Tc7nqpAUqqwDHUQuxFVrUyM3AayQcSq6czc`](https://explorer.solana.com/address/3Q4jBAto9Tc7nqpAUqqwDHUQuxFVrUyM3AayQcSq6czc): the pool's settings and state (PDA `["config"]`) |
 | Vault | [`5jZVc3ZNvRznr4NT3o9MUMYpVkpb22Rpm9deFB8kR49e`](https://explorer.solana.com/address/5jZVc3ZNvRznr4NT3o9MUMYpVkpb22Rpm9deFB8kR49e): the pool's USDC (PDA `["vault"]`) |
 | Rent fund | [`DpBzpgThwfsyzq8jqv5aibzDDmv2MJNJfdkgXk4jCu5R`](https://explorer.solana.com/address/DpBzpgThwfsyzq8jqv5aibzDDmv2MJNJfdkgXk4jCu5R): the SOL the pool pays its accounts' rent from (PDA `["rent_fund"]`) |
-| VRF public key | `02d0dd32f7d4532a97d4270e83a7c0de02b6345e6ddb4ebef9c30bb5ba0ff313` (hex): the key draws were proven with at v1.1.0; the Config account holds the current one (`vrf_public_key`, changed only by `set_vrf_key`) |
+| VRF public key | `02d0dd32f7d4532a97d4270e83a7c0de02b6345e6ddb4ebef9c30bb5ba0ff313` (hex): the key draws were proven with at v1.1.1; the Config account holds the current one (`vrf_public_key`, changed only by `set_vrf_key`) |
 <!-- deployments:end -->
 
 ## How it works
@@ -103,7 +103,7 @@ read [packages/vgacha/sdk/AGENTS.md](packages/vgacha/sdk/AGENTS.md).
   solana-verify get-program-hash -um VGacha7NWJ7bmy5RN4F2UhW1sbUugBKjyftr6RbmaRc
   ```
 
-  `<commit>` is the commit of the release's tag (`git rev-parse v1.1.0^{commit}`
+  `<commit>` is the commit of the release's tag (`git rev-parse v1.1.1^{commit}`
   for the latest), and [CHANGELOG.md](CHANGELOG.md) lists each release's commit
   and hash. Alternatively, from a checkout of the tag, `npm run verify` builds
   it and prints its hash, and `npm run verify -- verify VGacha7NWJ7bmy5RN4F2UhW1sbUugBKjyftr6RbmaRc`

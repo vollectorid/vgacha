@@ -14,17 +14,17 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import {
   getRootDecoder,
 } from "./generated/accounts/index.js";
-import { beaconDraws, beaconRoundOf, beaconRoundTime, canBeProven, fallbackOpensAt } from "./beacon.js";
+import { beaconRoundOf, beaconRoundTime, canBeProven } from "./beacon.js";
 import { fetchBeaconSignature } from "./beacon-signature.js";
-import { getFulfillBeaconInstructionAsync, getFulfillFallbackInstructionAsync, getFulfillPullInstructionAsync } from "./generated/instructions/index.js";
+import { getFulfillBeaconInstructionAsync, getFulfillPullInstructionAsync } from "./generated/instructions/index.js";
 import { findConfigPda } from "./generated/pdas/index.js";
 import { fetchPullRequestById } from "./accounts.js";
 import { VGACHA_PROGRAM_ADDRESS } from "./generated/programs/index.js";
 import { clockFrom } from "./chain.js";
-import { MAX_PULLS, RequestStatus, SYSVAR_CLOCK_ADDRESS, SYSVAR_LAST_RESTART_SLOT_ADDRESS, SYSVAR_SLOT_HASHES_ADDRESS } from "./constants.js";
+import { MAX_PULLS, RequestStatus, SYSVAR_CLOCK_ADDRESS } from "./constants.js";
 import { pullPrice } from "./pricing.js";
 import { decodePoolConfig, fetchRawAccounts, PAGE_CAP, PAGE_OCCUPANTS_AT, PAGE_TREE_AT, type ProgramOptions } from "./pool.js";
-import { beaconBeta, fallbackBeta } from "./vrf.js";
+import { beaconBeta } from "./vrf.js";
 
 /** Leaves in the root's page tree (the program's MAX_PAGES). */
 export const MAX_PAGES = 4096;
@@ -156,33 +156,6 @@ export async function planDraws(args: {
   return { draws, pages: [...new Set(draws.map((d) => d.page))], charged };
 }
 
-/**
- * The fallback seed for a pull, from the SlotHashes sysvar's bytes. It uses
- * the earliest slot with a hash in the current window. Windows start at
- * `firstSlot` and are `window` slots long (the SlotHashes length the pull saw
- * when paid, its `fallbackWindow`), or as many as the sysvar holds now if
- * fewer, exactly as the program lays them, so every caller gets the same seed
- * within a window. Null before `firstSlot` or when no hash is available yet.
- */
-export function fallbackSeedFrom(slotHashes: Uint8Array, firstSlot: bigint, nowSlot: bigint, window?: bigint): { slot: bigint; hash: Uint8Array } | null {
-  if (nowSlot <= firstSlot || slotHashes.byteLength < 8) return null;
-  const v = new DataView(slotHashes.buffer, slotHashes.byteOffset, slotHashes.byteLength);
-  const len = Number(v.getBigUint64(0, true));
-  if (len === 0 || slotHashes.byteLength < 8 + len * 40) return null;
-  // min(len, max(window, 1)), as the program computes it (helpers::fallback_seed_within).
-  const stored = window == null ? BigInt(len) : window > 0n ? window : 1n;
-  const w = stored < BigInt(len) ? stored : BigInt(len);
-  const start = firstSlot + ((nowSlot - 1n - firstSlot) / w) * w;
-  let found: { slot: bigint; hash: Uint8Array } | null = null;
-  for (let i = 0; i < len; i++) {
-    const at = 8 + i * 40;
-    const slot = v.getBigUint64(at, true);
-    if (slot < start) break;
-    found = { slot, hash: slotHashes.slice(at + 8, at + 40) };
-  }
-  return found;
-}
-
 /** Entries the SlotHashes bytes hold, which is their count, or as many as the bytes carry if fewer (a read cut short). */
 const slotHashCount = (v: DataView) => Math.min(Number(v.getBigUint64(0, true)), Math.floor((v.byteLength - 8) / 40));
 
@@ -259,53 +232,39 @@ function drawing(ix: Instruction, pages: readonly Address[], draws: number | und
   };
 }
 
-/** What draws a pull past its timeout: its beacon round's signature, or for the fallback a slot hash. */
-export type LateRandomness =
-  | { how: "beacon"; round: bigint; signature: Uint8Array }
-  | { how: "fallback"; slot: bigint; hash: Uint8Array };
-
-/** The seed a late draw of the pull with input `alpha` takes from its randomness (planDraws plans on it). */
-export const lateBeta = (alpha: Uint8Array, randomness: LateRandomness): Uint8Array =>
-  randomness.how === "beacon" ? beaconBeta(alpha, randomness.round, randomness.signature) : fallbackBeta(alpha, randomness.slot, randomness.hash);
-
 /**
- * The late draw of one pull: fulfill_beacon with its round's signature, or
- * fulfill_fallback, with the `pages` its draws land on (planDraws, on the seed
- * lateBeta gives). What getFulfillPullInstructions is to a proof.
+ * fulfill_beacon for one pull, with its round's `signature` (64 bytes, from
+ * fetchBeaconSignature) and the `pages` its draws land on (planDraws, on the
+ * seed beaconBeta gives). What getFulfillPullInstructions is to a proof.
  * getLateDrawInstructions reads and plans all of it for the oldest pull.
  */
-export async function getFulfillLateInstructions(args: {
-  submitter: TransactionSigner; root: Address; request: Address; randomness: LateRandomness; pages: readonly Address[];
+export async function getFulfillBeaconInstructions(args: {
+  submitter: TransactionSigner; root: Address; request: Address; signature: Uint8Array; pages: readonly Address[];
   /** How many collectibles it asks for (its request's count), so a batch counts what it costs, not what ten do. */
   draws?: number;
 } & ProgramOptions): Promise<Instruction[]> {
-  const { submitter, root, request, randomness, pages, programAddress = VGACHA_PROGRAM_ADDRESS } = args;
+  const { submitter, root, request, signature, pages, programAddress = VGACHA_PROGRAM_ADDRESS } = args;
+  if (signature.length !== 64) throw new VGachaError("INVALID_OPTIONS", `a round's signature is 64 bytes, not ${signature.length}`);
   // Checking the round's signature takes 190,000 units, always about the same.
-  return [randomness.how === "beacon"
-    ? drawing(await getFulfillBeaconInstructionAsync({ submitter, root, request, signature: randomness.signature }, { programAddress }), pages, args.draws, [200_000, 500])
-    : drawing(await getFulfillFallbackInstructionAsync({ submitter, root, request }, { programAddress }), pages, args.draws, [42_000, 400])];
+  return [drawing(await getFulfillBeaconInstructionAsync({ submitter, root, request, signature }, { programAddress }), pages, args.draws, [200_000, 500])];
 }
 
 /** The oldest pull's draw past its timeout, ready to send (getLateDrawInstructions). */
 export type LateDraw = {
-  instructions: Instruction[]; requestId: bigint; request: Address; randomness: LateRandomness;
+  instructions: Instruction[]; requestId: bigint; request: Address; round: bigint; signature: Uint8Array;
   collectibles: Address[]; plan: { draws: PlannedDraw[]; pages: Address[]; charged: bigint };
 };
 
 /**
  * Draw the oldest pending pull once it can no longer be proven
- * (permissionless, and the sender earns the pull's tip). It is drawn by
- * drand's beacon (fulfill_beacon) with the signature of the round fixed when
- * it was paid, read from the network's public endpoints
- * (fetchBeaconSignature, or `beaconSignature`). Where the beacon does not
- * draw it (a pull paid near a cluster restart), or an hour after the timeout
- * when the round's signature cannot be had, a slot hash does
- * (fulfill_fallback). Null while nothing is due, and while the guardian's
- * freeze holds (the program refuses it with Frozen). Throws
- * BEACON_UNAVAILABLE when the round is out, no endpoint gives it and the
- * fallback is not open yet. The pages are planned from the seed the program
- * will use. A fallback that lands in the next window of slots draws from
- * another seed and fails, so build it again.
+ * (permissionless, and the sender earns the pull's tip), by drand's beacon
+ * (fulfill_beacon) with the signature of the round fixed when it was paid,
+ * read from the network's public endpoints (fetchBeaconSignature, or
+ * `beaconSignature`). The draw is the same whoever sends it and whenever. Null
+ * while nothing is due, and while the guardian's freeze holds (the program
+ * refuses it with Frozen). Throws BEACON_UNAVAILABLE when the round is due and
+ * no endpoint gives it: the pull waits, and is drawn once one does. The pages
+ * are planned from the seed the program will use.
  */
 export async function getLateDrawInstructions(args: {
   rpc: Rpc<GetAccountInfoApi & GetMultipleAccountsApi & GetProgramAccountsApi>; submitter: TransactionSigner;
@@ -314,8 +273,8 @@ export async function getLateDrawInstructions(args: {
 } & ProgramOptions): Promise<LateDraw | null> {
   const { rpc, submitter, beaconSignature = fetchBeaconSignature, programAddress = VGACHA_PROGRAM_ADDRESS } = args;
   const [configAddress] = await findConfigPda({ programAddress });
-  // The config, the chain's clock and its last restart first (three small accounts). The root (about 164 KB) and SlotHashes (20 KB) are read only once the pull is due.
-  const [cfgFirst, clockFirst, restart] = await fetchRawAccounts(rpc, [configAddress, SYSVAR_CLOCK_ADDRESS, SYSVAR_LAST_RESTART_SLOT_ADDRESS]);
+  // The config and the chain's clock first (two small accounts). The root (about 164 KB) is read only once the pull is due.
+  const [cfgFirst, clockFirst] = await fetchRawAccounts(rpc, [configAddress, SYSVAR_CLOCK_ADDRESS]);
   const before = clockFrom(clockFirst?.data);
   if (!cfgFirst || !before) return null;
   const config = decodePoolConfig(cfgFirst.data);
@@ -329,47 +288,31 @@ export async function getLateDrawInstructions(args: {
   const hit = await fetchPullRequestById(rpc, id, { programAddress });
   if (!hit) return null;
   const req = hit.data;
+  const round = beaconRoundOf(req, config);
   // The transaction lands in a later slot than this read.
-  if (req.status !== RequestStatus.Awaiting || canBeProven(req, config, { ...before, slot: before.slot + 1n })) return null;
-  const lastRestartSlot = restart ? view(restart.data).getBigUint64(0, true) : 0n;
-  const fallbackOpen = before.unixTimestamp >= fallbackOpensAt(req, config, lastRestartSlot);
-  let randomness: LateRandomness | null = null;
-  if (beaconDraws(req, lastRestartSlot)) {
-    const round = beaconRoundOf(req, config);
-    if (before.unixTimestamp >= beaconRoundTime(round)) {
-      const signature = await beaconSignature(round).catch((e) => { if (fallbackOpen) return null; throw e; });
-      if (signature) randomness = { how: "beacon", round, signature };
-    }
-  }
-  if (!randomness && !fallbackOpen) return null;
-  // Config, root, clock and slot hashes in one read, so they reflect the same slot.
-  const [cfgNow, rootNow, clock, hashes] = await fetchRawAccounts(rpc, [configAddress, config.root, SYSVAR_CLOCK_ADDRESS, ...(randomness ? [] : [SYSVAR_SLOT_HASHES_ADDRESS])]);
+  if (req.status !== RequestStatus.Awaiting || canBeProven(req, config, { ...before, slot: before.slot + 1n }) || before.unixTimestamp < beaconRoundTime(round)) return null;
+  const signature = await beaconSignature(round);
+  if (!signature) return null;
+  // Config, root and clock in one read, so they reflect the same slot.
+  const [cfgNow, rootNow, clock] = await fetchRawAccounts(rpc, [configAddress, config.root, SYSVAR_CLOCK_ADDRESS]);
   const now = clockFrom(clock?.data);
   if (!cfgNow || !rootNow || !now) return null;
   const pool = decodePoolConfig(cfgNow.data);
   if (pool.nextFulfillId !== id) return null; // drawn meanwhile
   if (now.unixTimestamp < pool.frozenUntil) return null;
-  if (!randomness) {
-    // The transaction lands after this read, so plan for the next slot.
-    const slotHash = hashes ? fallbackSeedFrom(hashes.data, req.fallbackSlot, now.slot + 1n, req.fallbackWindow) : null;
-    if (!slotHash) return null;
-    randomness = { how: "fallback", ...slotHash };
-  }
   const root = getRootDecoder().decode(rootNow.data);
   // Read at two moments (an RPC can serve one read from two slots), so build it again.
   if (!drawStateAgrees(root.tree, pool.totalWeight)) return null;
   const dec = getAddressDecoder();
   const plan = await planDraws({
-    seed: lateBeta(new Uint8Array(req.alpha), randomness), count: req.count, rootTree: root.tree,
+    seed: beaconBeta(new Uint8Array(req.alpha), round, signature), count: req.count, rootTree: root.tree,
     pageAddresses: root.pages.slice(0, root.pageCount).map((p) => dec.decode(p)), pageSlots: pool.pageSlots, totalWeight: pool.totalWeight,
     loadPage: async (a) => { const [p] = await fetchRawAccounts(rpc, [a]); if (!p) throw new VGachaError("MISSING_ACCOUNT", `page ${a} not found`); return p.data; },
     // Price each draw as the program will, stopping where it will.
     pricing: drawPricing(pool, req),
   });
   return {
-    instructions: await getFulfillLateInstructions({ submitter, root: config.root, request: hit.address, randomness, pages: plan.pages, draws: req.count, programAddress }),
-    requestId: id, request: hit.address, randomness, collectibles: plan.draws.map((d) => d.asset), plan,
+    instructions: await getFulfillBeaconInstructions({ submitter, root: config.root, request: hit.address, signature, pages: plan.pages, draws: req.count, programAddress }),
+    requestId: id, request: hit.address, round, signature, collectibles: plan.draws.map((d) => d.asset), plan,
   };
 }
-
-const view = (data: Uint8Array) => new DataView(data.buffer, data.byteOffset, data.byteLength);

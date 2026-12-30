@@ -17,8 +17,8 @@ import {
 } from "@solana/kit";
 import {
   ACCOUNT_OFFSETS, aheadDraws, breakEven, classifyRpcError, CONFIG_DISCRIMINATOR, cloneDrawState, contendedAccountsOf, createMonotonicTransport, decodePoolAccount, decodePoolConfig,
-  decodePoolInstruction, decodeRootData, discriminatorOf, drawRiseBps, drawState, drawStateAgrees, eventsFromLogs, expectedPullTotal, fallbackBeta,
-  fallbackSeedFrom, feeOf, fetchDeploySlot, fetchPageAddresses, fetchPageHeads, fetchPoolAccounts, fetchProgramAccounts, fetchPullRequestById, fetchRentFund,
+  decodePoolInstruction, decodeRootData, discriminatorOf, drawRiseBps, drawState, drawStateAgrees, eventsFromLogs, expectedPullTotal,
+  feeOf, fetchDeploySlot, fetchPageAddresses, fetchPageHeads, fetchPoolAccounts, fetchProgramAccounts, fetchPullRequestById, fetchRentFund,
   findProgramDataAddress, findShortAccounts, frozenUntilAt, VGACHA_PROGRAM_ADDRESS, getConfigSize, getPositionSize, getRefundPullInstructionAsync,
   getSetParamsInstruction, isInDraw, isUnderRestLine, isUnreachable, keeperFloor, lastPageFull, listingOdds, maxUnitPriceFor, mayOpenRepriceWindow, NEVER_ADMIT, oddsOf,
   oldestSlotHash, outgrewItsLimits, paramsOf, planDraws, poolInstructionName, programErrorFrom, programErrorFromLogs, programErrorInfo, pullBlockedBy,
@@ -61,7 +61,7 @@ describe("decoding the program's accounts", () => {
     const short = position.subarray(0, position.length - 16 - 24);
     expect(decodePoolAccount("Position", short).acceptMin).toBe(0n);
     expect(plain(decodePoolAccount("Position", short))).toEqual({ ...g("Position, an older layout"), ...premiumPosition });
-    const pull = pullBytes(NO_KEY, [NO_KEY], { id: 5n, fallbackWindow: 512n });
+    const pull = pullBytes(NO_KEY, [NO_KEY], { id: 5n });
     const { accAtDraw: _single, ...olderPull } = g("PullRequest, an older layout");
     expect(plain(decodePoolAccount("PullRequest", pull.subarray(0, pull.length - 72)))).toEqual({ ...olderPull, drawPremiumAcc: Array(10).fill("0") });
     expect(() => decodePoolAccount("Position", config)).toThrow(VGachaError);
@@ -351,19 +351,14 @@ describe("the pool's numbers, as the client computed them", () => {
 // ------------------------------------------------------------------ the draw
 
 describe("the draw, as the client replayed it", () => {
-  it("finds the same seed slot, the same slot hash and the same seeds", () => {
+  it("finds the same slot hashes and the same seeds", () => {
     const sysvar = slotHashes(Array.from({ length: 30 }, (_, i) => 1_000n - BigInt(i)), Array.from({ length: 30 }, (_, i) => new Uint8Array(32).fill((i * 37) % 251))).data;
-    for (const [first, now, window] of [[900n, 1_001n, 512n], [980n, 1_001n, 8n], [990n, 1_001n, 0n], [1_001n, 1_001n, 4n], [960n, 1_000n, 25n]] as const) {
-      const ours = fallbackSeedFrom(sysvar, first, now, window);
-      expect(ours == null ? null : [ours.slot, hex(ours.hash)]).toEqual(g(`fallback seed from ${first} at ${now}, window ${window}`));
-    }
     expect(oldestSlotHash(sysvar)).toBe(g("oldest slot hash"));
     expect(oldestSlotHash(sysvar.subarray(0, 8 + 40 * 3 + 7))).toBe(g("oldest slot hash, cut short"));
     for (const s of [1_000n, 985n, 970n, 5n]) expect(slotHashIn(sysvar, s) && hex(slotHashIn(sysvar, s)!)).toBe(g(`slot hash of ${s}`));
     const beta = Uint8Array.from({ length: 64 }, (_, i) => i * 3);
     const hash = Uint8Array.from({ length: 32 }, (_, i) => 255 - i);
     expect(hex(seededBeta(beta, 77n, hash))).toBe(g("seeded beta"));
-    expect(hex(fallbackBeta(beta.subarray(0, 32), 77n, hash))).toBe(g("fallback beta"));
     const pk = Uint8Array.from({ length: 32 }, (_, i) => i);
     expect(hex(vrfKeyAlpha(pk))).toBe(g("the VRF key's alpha"));
   });

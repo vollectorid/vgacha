@@ -65,7 +65,7 @@ fn measure_returns(fix: &Path, seeds: std::ops::RangeInclusive<u64>, moving: boo
                 16 => w.relist(),
                 17 => if w.rng.chance(50) { w.claim() } else { w.refund_pull() },
                 18 => w.reload_parked(),
-                _ => { w.warp(30); w.draw_late(); }
+                _ => { w.warp(30); w.fulfill_beacon(); }
             }
             if step % 2_000 == 0 { w.check(step); }
         }

@@ -9,14 +9,13 @@ import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import {
   findAllowedPda, findAuthorityPda, findConfigPda, findPositionPda, findRentFundPda, getAllowedCollectionEncoder, getConfigDecoder, getConfigEncoder, getPageEncoder,
   getPageSize, getPositionEncoder, getPullRequestEncoder, getRootEncoder, MAX_PAGES, MPL_CORE_PROGRAM_ADDRESS, PositionStatus, RequestStatus, SYSVAR_CLOCK_ADDRESS,
-  SYSVAR_LAST_RESTART_SLOT_ADDRESS, SYSVAR_RENT_ADDRESS, SYSVAR_SLOT_HASHES_ADDRESS, VGACHA_PROGRAM_ADDRESS,
+  SYSVAR_RENT_ADDRESS, SYSVAR_SLOT_HASHES_ADDRESS, VGACHA_PROGRAM_ADDRESS,
 } from "../src/index.js";
 
 export const enc = getAddressEncoder();
 const b64 = getBase64Decoder();
 export const NO_KEY = address("11111111111111111111111111111111");
 export const CLOCK = SYSVAR_CLOCK_ADDRESS;
-export const LAST_RESTART_SLOT = SYSVAR_LAST_RESTART_SLOT_ADDRESS;
 export const RENT = SYSVAR_RENT_ADDRESS;
 export const SLOT_HASHES = SYSVAR_SLOT_HASHES_ADDRESS;
 const SYSVAR_OWNER = address("Sysvar1111111111111111111111111111111111111");
@@ -107,13 +106,6 @@ export function clockAt(unix: bigint, slot = 1n): Stored {
   return { owner: SYSVAR_OWNER, data: d };
 }
 
-/** The LastRestartSlot sysvar: the slot the cluster last restarted at, 0 for never. */
-export function lastRestartAt(slot: bigint): Stored {
-  const data = new Uint8Array(8);
-  new DataView(data.buffer).setBigUint64(0, slot, true);
-  return { owner: address("Sysvar1111111111111111111111111111111111111"), data };
-}
-
 /** The SlotHashes sysvar holding `slots`, newest first, with `hashes` (by default, the i-th all bytes i + 1). */
 export function slotHashes(slots: bigint[], hashes = slots.map((_, i) => new Uint8Array(32).fill(i + 1))): Stored {
   const d = new Uint8Array(8 + 40 * slots.length);
@@ -138,8 +130,8 @@ export function pullBytes(player: Address, assets: Address[], fields: Record<str
   return new Uint8Array(getPullRequestEncoder().encode({
     id: 1n, player, count: assets.length, unitPrice: 1n, price: 1n, fee: 0n, status: RequestStatus.Drawn, alpha: new Uint8Array(32), requestedAt: 0n,
     drawnAt: 0n, settledCount: 0, draws: Array.from({ length: 10 }, (_, i) => ({ asset: assets[i] ?? NO_KEY, settled: false })), bump: 255, nonce: 0n,
-    autoRelistMax: 0n, requestedSlot: 0n, maxUnitPrice: 1n, refund: 0n, drawAcc: Array(10).fill(0n), drawPremiumAcc: Array(10).fill(0n), requestedCount: assets.length, fallbackSlot: 0n, tip: 0n,
-    fallbackWindow: 0n, reserved: new Uint8Array(64), ...fields,
+    autoRelistMax: 0n, requestedSlot: 0n, maxUnitPrice: 1n, refund: 0n, drawAcc: Array(10).fill(0n), drawPremiumAcc: Array(10).fill(0n), requestedCount: assets.length, proofUntilSlot: 0n, tip: 0n,
+    reserved: new Uint8Array(72), ...fields,
   } as never));
 }
 

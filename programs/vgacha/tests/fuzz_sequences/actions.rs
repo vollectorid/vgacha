@@ -319,14 +319,18 @@ impl World {
         let reprices_waiting = cfg.reprice_since > 0 && (vgacha::REPRICE_GRACE_SECS..vgacha::REPRICE_HOLD_SECS).contains(&waited);
         if reprices_waiting { self.note("pull refused: reprices first"); }
         let clock = self.svm.get_sysvar::<Clock>();
+        let restarted = self.restarted_recently();
         if !self.send("request_pull", vec![i], &[&player]) {
             // Past the account checks and the pause, the queue's rules refuse in this order.
-            let why = if exits_waiting { Some(E::ExitsFirst) } else if parked_waiting { Some(E::ParkedFirst) } else if reprices_waiting { Some(E::RepricesFirst) } else { None };
+            let why = if restarted { Some(E::RestartedRecently) } else if exits_waiting { Some(E::ExitsFirst) } else if parked_waiting { Some(E::ParkedFirst) } else if reprices_waiting { Some(E::RepricesFirst) } else { None };
             if let Some(why) = why.filter(|_| own_usdc && !cfg.paused) {
                 assert!(self.refused_with(why), "a pull refused, but not with {why:?}: {}", self.last_err);
             }
+            // The clock catches up, sooner or later, and pulls go on.
+            if restarted && self.rng.chance(20) { self.note("pull refused: the cluster restarted"); self.settle_restart(); }
             return;
         }
+        assert!(!restarted, "a pull was paid while the chain's clock could lag the world's after a restart");
         assert!(!exits_waiting, "a pull joined the queue while a withdrawal had waited past the grace period");
         assert!(!parked_waiting, "a pull went through while parked collectibles had waited past the grace period");
         assert!(!reprices_waiting, "a pull went through inside a reprice window, past its grace");
@@ -346,8 +350,8 @@ impl World {
         let own = self.svm.minimum_balance_for_rent_exemption(8 + PullRequest::INIT_SPACE);
         assert!(self.lamports(&key) >= own + rent + tip, "a pull without its collectibles' rent and its tip set aside");
         assert_eq!(req.tip, tip, "a request without the tip it was paid with");
-        assert_eq!(req.fallback_window, slot_hashes_len(), "a request without the SlotHashes entries it saw as its window");
-        assert_eq!(req.fallback_slot, clock.slot + slot_hashes_len(), "a pull's fallback slot is not when its slot's hash may leave SlotHashes");
+        assert_eq!(req.proof_until_slot, clock.slot + slot_hashes_len(), "a pull's time to be proven does not end when its slot's hash may leave SlotHashes");
+        assert_eq!(req.reserved, [0; 72], "a request's reserved bytes are not zero");
     }
 
     /// Checks a just-drawn pull: each collectible is charged the pool price at its
@@ -963,7 +967,7 @@ impl World {
                 if self.config().pending_requests == 0 { break; }
                 // Advance a slot, because a pull's seed uses its slot's hash, which enters SlotHashes only once that slot has passed.
                 self.warp(1);
-                if self.rng.chance(80) { self.fulfill_pull() } else { self.draw_late() }
+                if self.rng.chance(80) { self.fulfill_pull() } else { self.fulfill_beacon() }
             }
         }
         // Mostly a blocked collectible (the keeper's case), else any in the draw (must be refused).
@@ -1059,31 +1063,12 @@ impl World {
         let i = self.fulfill_beacon_ix(&attacker.pubkey(), id, signature);
         let ok = self.draw_without_proof("fulfill_beacon", i, id, &req, &cfg);
         assert!(!(ok && !real), "a signature that is not the round's was taken");
-        assert!(!(ok && !ready), "a pull was drawn by the beacon before its time, or too soon after a restart");
+        assert!(!(ok && !ready), "a pull was drawn by the beacon before its time");
         assert!(!(real && ready) || ok, "a pull past its timeout could not be drawn by its beacon round: {}", self.last_err);
         if ok {
             let after = self.request(id).unwrap();
             assert!(after.count == 0 || after.draws[0].asset == expected, "the first collectible drawn is not the one the round's signature selects");
         }
-    }
-
-    /// Anyone draws the oldest pull with the fallback. It must succeed exactly
-    /// when the model says it is open, an hour past the beacon's time or at once
-    /// near a cluster restart.
-    pub fn fulfill_fallback(&mut self) {
-        let Some((id, req)) = self.next_to_draw() else { return };
-        let cfg = self.config();
-        let ready = self.drawable(&req).fallback;
-        let attacker = self.attacker.insecure_clone();
-        let i = self.fulfill_fallback_ix(&attacker.pubkey(), id);
-        let ok = self.draw_without_proof("fulfill_fallback", i, id, &req, &cfg);
-        assert_eq!(ok, ready, "the fallback drew a pull before its time, or could not once open: {}", self.last_err);
-    }
-
-    /// Anyone draws the oldest pull whichever way needs no proof.
-    pub fn draw_late(&mut self) {
-        self.fulfill_beacon();
-        self.fulfill_fallback();
     }
 
     /// The oldest pull still to be drawn.
@@ -1092,8 +1077,7 @@ impl World {
         (cfg.next_fulfill_id < cfg.next_request_id).then(|| (cfg.next_fulfill_id, self.request(cfg.next_fulfill_id).unwrap()))
     }
 
-    /// Sends `i`, the beacon's or the fallback's draw of pull `id`. One that goes
-    /// through charges the pull as a proof would, moves the queue on and pays its
+    /// Sends `i`, the beacon's draw of pull `id`. One that goes through charges the pull as a proof would, moves the queue on and pays its
     /// sender the pull's tip.
     fn draw_without_proof(&mut self, label: &'static str, i: Instruction, id: u64, req: &PullRequest, cfg: &Config) -> bool {
         let treasury_before = self.balance(&self.treasury);

@@ -317,67 +317,6 @@ fn account_space_is_each_kinds_own_size_and_nothing_else() {
 }
 
 #[test]
-fn the_fallback_seed_is_one_per_window_whoever_calls_and_whenever() {
-    // However many hashes the sysvar keeps (the window is that many slots).
-    for keep in [512usize, 150, 3] {
-        let w = keep as u64;
-        let first = 10_000u64;
-        // The chain as it is at `now`: the last `keep` slots it produced, some skipped.
-        let chain = |now: u64| -> Vec<u8> {
-            let slots: Vec<u64> = (now.saturating_sub(4 * w)..now).rev().filter(|s| s % 7 != 3).take(keep).collect();
-            slot_hashes(&slots)
-        };
-        // Not yet: the first slot has not passed.
-        assert!(fallback_seed_in(&chain(first), first, first).is_err());
-        // Inside the first window, every call sees the same seed: the first
-        // slot at or after `first` that has a hash (10_000 % 7 == 4, so no skip).
-        let a = fallback_seed_in(&chain(first + 1), first, first + 1).unwrap();
-        for now in (first + 2..=first + w).step_by(1 + keep / 7) {
-            assert_eq!(fallback_seed_in(&chain(now), first, now).unwrap(), a, "a different seed at slot {now} in the same window of {w}");
-        }
-        assert_eq!(fallback_seed_in(&chain(first + w), first, first + w).unwrap(), a);
-        assert_eq!(a.0, first);
-        // A skipped first slot: the next one that has a hash.
-        let skipped = (10_005u64..).find(|s| s % 7 == 3).unwrap();
-        let b = fallback_seed_in(&chain(skipped + 2), skipped, skipped + 2).unwrap();
-        assert_eq!(b.0, skipped + 1);
-        // The next window: a new seed, again the same for every call in it.
-        let w2 = first + w;
-        let c = fallback_seed_in(&chain(w2 + 1), first, w2 + 1).unwrap();
-        assert_ne!(c, a);
-        assert_eq!(fallback_seed_in(&chain(w2 + w), first, w2 + w).unwrap(), c);
-        // The window has just begun and its first slot has no hash yet: wait.
-        let d = slot_hashes(&(w2 - w..w2).rev().collect::<Vec<_>>());
-        assert!(fallback_seed_in(&d, first, w2 + 1).is_err());
-        // Two draws from one seed are the same, and a different slot gives another.
-        let alpha = [3u8; 32];
-        assert_eq!(fallback_beta(&alpha, a.0, &a.1), fallback_beta(&alpha, a.0, &a.1));
-        assert_ne!(fallback_beta(&alpha, a.0, &a.1), fallback_beta(&alpha, c.0, &c.1));
-    }
-}
-
-#[test]
-fn the_fallback_window_is_the_one_the_pull_saw() {
-    // A young cluster: SlotHashes grows by one entry a slot. A pull paid
-    // when it held 100 keeps windows of 100, however many it holds later,
-    // so a window's seed never moves while the sysvar grows.
-    let first = 1_000u64;
-    let chain = |now: u64| -> Vec<u8> { slot_hashes(&(0..now).rev().take((now - 900) as usize).collect::<Vec<_>>()) };
-    let a = fallback_seed_within(&chain(first + 1), first, first + 1, 100).unwrap();
-    for now in [first + 2, first + 40, first + 99, first + 100] {
-        assert_eq!(fallback_seed_within(&chain(now), first, now, 100).unwrap(), a, "the seed moved at {now} as the sysvar grew");
-    }
-    // The next window starts 100 slots on.
-    assert_eq!(fallback_seed_within(&chain(first + 101), first, first + 101, 100).unwrap().0, first + 100);
-    // Read with the sysvar's own length instead, the window would have moved with it.
-    let grown = fallback_seed_in(&chain(first + 150), first, first + 150).unwrap();
-    assert_eq!(grown.0, first, "the sysvar's 250 entries: one window from the first slot");
-    // Fewer entries than the pull saw (a sysvar that shrank): windows as long as it holds.
-    let short = slot_hashes(&(first + 30..first + 60).rev().collect::<Vec<_>>());
-    assert_eq!(fallback_seed_within(&short, first, first + 60, 100).unwrap().0, first + 30);
-}
-
-#[test]
 fn a_payout_never_leaves_a_wallet_rent_paying() {
     let min = 890_880;
     // Empty: redirected unless the amount makes it rent-exempt.
@@ -391,37 +330,38 @@ fn a_payout_never_leaves_a_wallet_rent_paying() {
     assert!(!short_of_rent(u64::MAX - 1, u64::MAX, min));
 }
 
-/// A pull not proven in time, by hand: its round is the first due once the
-/// timeout is over, the fallback opens an hour after it (or after a freeze that
-/// ended later), and a pull within a day of slots of a cluster restart, on
-/// either side, skips the beacon and that hour.
+/// By hand: a pull's round is the first due once its timeout is over, and none is
+/// paid within RESTART_SETTLE_SLOTS of a cluster restart.
 #[test]
-fn a_late_pulls_round_and_deadlines() {
+fn a_late_pulls_round_and_the_wait_after_a_restart() {
     let paid = 1_798_546_392;
     // Due at paid + 90 = 1,798,546,482 or later: 71,025,407 s after the genesis, 23,675,135.67 periods.
     assert_eq!(beacon_round(paid, 90), 23_675_137);
     assert_eq!(beacon::due_at(23_675_137), paid + 91);
     assert_eq!(beacon_round(paid, 91), 23_675_137);
     assert_eq!(beacon_round(paid, 92), 23_675_138);
-    assert_eq!(fallback_opens_at(paid, 90, 0, true), paid + 3_690);
-    assert_eq!(fallback_opens_at(paid, 90, paid + 90, true), paid + 3_690);
-    assert_eq!(fallback_opens_at(paid, 90, paid + 864_000, true), paid + 867_600);
-    assert_eq!(fallback_opens_at(paid, 90, paid + 864_000, false), paid);
-    for (requested, restart, draws) in [
-        (0, 0, true), (1_000_000, 0, true), (1_000_000, 568_000, true), (1_000_000, 568_001, false),
-        (1_000_000, 1_000_000, false), (1_000_000, 1_000_001, false), (u64::MAX, 1, true), (1, u64::MAX, false),
+    // A proof is taken until the round is due and up to its last slot, whichever ends first.
+    let mut pull: PullRequest = unsafe { core::mem::zeroed() };
+    (pull.requested_at, pull.proof_until_slot) = (paid, 512);
+    for (slot, secs, taken) in [(511, 90, true), (511, 91, false), (512, 90, false), (513, 0, false), (0, 91, false), (0, 0, true)] {
+        let clock = Clock { slot, unix_timestamp: paid + secs, ..Clock::default() };
+        assert_eq!(pull.can_be_proven(90, &clock), taken, "slot {slot}, {secs} s after");
+    }
+    for (now, restart, recent) in [
+        (0, 0, false), (1_000_000, 0, false), (1_000_000, 568_000, false), (1_000_000, 568_001, true),
+        (1_000_000, 1_000_000, true), (1_000_000, 1_000_001, true), (u64::MAX, 1, false), (1, u64::MAX, true),
     ] {
-        assert_eq!(beacon_draws(requested, restart), draws, "paid at {requested}, restart at {restart}");
+        assert_eq!(restarted_recently(now, restart), recent, "slot {now}, restart at {restart}");
     }
 }
 
-/// The three ways to draw a pull never share a seed, whatever they are given.
+/// The two ways to draw a pull never share a seed, whatever they are given.
 #[test]
 fn each_way_to_draw_has_its_own_seeds() {
     let (input, number) = ([7u8; 32], 77u64);
     let hash = [9u8; 32];
     let signature: [u8; 64] = core::array::from_fn(|i| hash[i % 32]);
-    let seeds = [seeded_beta(&input, number, &hash), fallback_beta(&input, number, &hash), beacon_beta(&input, number, &signature)];
+    let seeds = [seeded_beta(&input, number, &hash), beacon_beta(&input, number, &signature)];
     for (i, a) in seeds.iter().enumerate() {
         assert_ne!(a[..32], a[32..]);
         for b in &seeds[i + 1..] { assert!(a != b); }

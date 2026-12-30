@@ -1,11 +1,11 @@
-// The draw replayed as the program runs it, with the collectibles a seed picks, their prices, and the fallback's seed.
+// The draw replayed as the program runs it, with the collectibles a seed picks, and their prices.
 import { describe, expect, it } from "vitest";
 import { address } from "@solana/kit";
-import { cloneDrawState, drawState, fallbackSeedFrom, isVGachaError, MAX_PAGES, planDraws, pullPrice } from "../src/index.js";
-import { fixture, hex, unhex } from "./helpers.js";
-import { fenwick, pageBytes, pageTree, slotHashes } from "./pool-fixture.js";
+import { cloneDrawState, drawState, isVGachaError, MAX_PAGES, planDraws, pullPrice } from "../src/index.js";
+import { fixture, unhex } from "./helpers.js";
+import { fenwick, pageBytes, pageTree } from "./pool-fixture.js";
 
-const { plans, fallbacks } = fixture("draws.json");
+const { plans } = fixture("draws.json");
 type RecordedPage = { address: string; index: number; weights: string[]; occupants: string[] };
 type RecordedPlan = { seed: string; count: number; pageSlots: number; totalWeight: string; pages: RecordedPage[] };
 
@@ -99,25 +99,5 @@ describe("the draw, replayed as the program runs it", () => {
     // all but a millionth of the pool, so the draw lands on it).
     const extra = total * 1_000_000n;
     await expect(planDraws({ ...args, rootTree: fenwick([...weights, extra], MAX_PAGES), totalWeight: total + extra, count: 1 })).rejects.toSatisfy(moved);
-  });
-});
-
-describe("the fallback's seed", () => {
-  it("picks the fallback's slot hash as the program does", () => {
-    for (const f of fallbacks) {
-      const got = fallbackSeedFrom(unhex(f.sysvar), BigInt(f.first), BigInt(f.now));
-      expect(got && { slot: String(got.slot), hash: hex(got.hash) }).toEqual(f.seed);
-    }
-    expect(fallbackSeedFrom(unhex(fallbacks[0].sysvar), 100n, 100n)).toBeNull(); // not yet past its first slot
-  });
-
-  it("lays the fallback's windows by the length the pull saw when paid, as the program does", () => {
-    // Six entries now (110 down to 105), a pull paid when the sysvar held three.
-    const d = slotHashes([110n, 109n, 108n, 107n, 106n, 105n]).data;
-    expect(fallbackSeedFrom(d, 100n, 110n)?.slot).toBe(106n);
-    // min(entries now, max(window, 1)): the program's own rule.
-    expect(fallbackSeedFrom(d, 100n, 110n, 3n)?.slot).toBe(109n);
-    expect(fallbackSeedFrom(d, 100n, 110n, 100n)?.slot).toBe(106n);
-    expect(fallbackSeedFrom(d, 100n, 110n, 0n)?.slot).toBe(109n);
   });
 });
